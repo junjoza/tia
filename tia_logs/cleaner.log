@@ -1,0 +1,91 @@
+[INFO] __init__: Logging setup successfully
+[DEBUG] base: Set files for step 'merge_src_tgt_files': ('../tia_old/data/raw/ted/ted_talks_en.csv', '../tia_old/data/raw/ted/ted_talks_es.csv') -> ('tia_logs/desc_pipe-en_es-1.0-merge_data.csv',)
+[DEBUG] base: Set files for step 'cleanup_process': ('tia_logs/desc_pipe-en_es-1.0-merge_data.csv',) -> ('tia_logs/desc_pipe-en_es-2.0-cleaned_desc.csv', 'tia_logs/desc_pipe-en_es-2.1-removed-sents')
+[DEBUG] base: Set files for step 'get_sents_stats': ('tia_logs/desc_pipe-en_es-2.0-cleaned_desc.csv',) -> ('tia_logs/desc_pipe-en_es-3.0-sents_stats.csv',)
+[DEBUG] base: Set files for step 'aligned_vs_not_aligned': None -> ('tia_logs/desc_pipe-en_es-4.0-aligned.csv', 'tia_logs/desc_pipe-en_es-4.1-not-aligned.csv')
+[DEBUG] base: Updated args/kwargs for step 'evaluate_align_ds'.
+[DEBUG] base: Set files for step 'evaluate_align_ds': None -> ('tia_logs/desc_pipe-en_es-4.2-eval-aligned-cometqe.csv',)
+[INFO] base:  Pipeline: Description
+[INFO] base: ==================================================
+[INFO] base: Step 1: merge_src_tgt_files
+[INFO] base:   📥 Input: ('../tia_old/data/raw/ted/ted_talks_en.csv', '../tia_old/data/raw/ted/ted_talks_es.csv')
+[INFO] base:   📤 Output: ('tia_logs/desc_pipe-en_es-1.0-merge_data.csv',)
+[INFO] base:   ⚙️  Save: True, Pull Data: False
+[INFO] base: Step 2: cleanup_process
+[INFO] base:   📥 Input: ('tia_logs/desc_pipe-en_es-1.0-merge_data.csv',)
+[INFO] base:   📤 Output: ('tia_logs/desc_pipe-en_es-2.0-cleaned_desc.csv', 'tia_logs/desc_pipe-en_es-2.1-removed-sents')
+[INFO] base:   ⚙️  Save: True, Pull Data: False
+[INFO] base: Step 3: get_sents_stats
+[INFO] base:   📥 Input: ('tia_logs/desc_pipe-en_es-2.0-cleaned_desc.csv',)
+[INFO] base:   📤 Output: ('tia_logs/desc_pipe-en_es-3.0-sents_stats.csv',)
+[INFO] base:   ⚙️  Save: True, Pull Data: False
+[INFO] base: Step 4: aligned_vs_not_aligned
+[INFO] base:   📥 Input: PREVIOUS STEP
+[INFO] base:   📤 Output: ('tia_logs/desc_pipe-en_es-4.0-aligned.csv', 'tia_logs/desc_pipe-en_es-4.1-not-aligned.csv')
+[INFO] base:   ⚙️  Save: True, Pull Data: True
+[INFO] base: Step 5: evaluate_align_ds
+[INFO] base:   📥 Input: NOT SET
+[INFO] base:   📤 Output: ('tia_logs/desc_pipe-en_es-4.2-eval-aligned-cometqe.csv',)
+[INFO] base:   ⚙️  Save: True, Pull Data: False
+[INFO] base:   📋 Args: ('tia_logs/desc_pipe-en_es-4.0-aligned.csv',)
+[INFO] base: ==================================================
+[INFO] base: Starting pipline: Description
+[INFO] base: Total steps 5
+[INFO] base: Executing step 1/5 (Index: 1)
+[INFO] base: Step 1: Starting 'merge_src_tgt_files'
+[INFO] base: Step 1: Loaded 4005 rows from input file 0 (../tia_old/data/raw/ted/ted_talks_en.csv)
+[INFO] base: Step 1: Loaded 3921 rows from input file 1 (../tia_old/data/raw/ted/ted_talks_es.csv)
+[INFO] base: Step 1: Saved 3915 row to tia_logs/desc_pipe-en_es-1.0-merge_data.csv
+[DEBUG] base: Step completed in 0.66s
+[INFO] base: Executing step 2/5 (Index: 2)
+[INFO] base: Step 2: Starting 'cleanup_process'
+[INFO] base: Step 2: Loaded 3915 rows from input file 0 (tia_logs/desc_pipe-en_es-1.0-merge_data.csv)
+[INFO] base: Step 2: Saved 3915 row to tia_logs/desc_pipe-en_es-2.0-cleaned_desc.csv
+[INFO] base: Step 2: Saved 3915 row to tia_logs/desc_pipe-en_es-2.1-removed-sents
+[DEBUG] base: Step completed in 0.20s
+[INFO] base: Executing step 3/5 (Index: 3)
+[INFO] base: Step 3: Starting 'get_sents_stats'
+[INFO] base: Step 3: Loaded 3915 rows from input file 0 (tia_logs/desc_pipe-en_es-2.0-cleaned_desc.csv)
+[INFO] base: Step 3: Saved 3915 row to tia_logs/desc_pipe-en_es-3.0-sents_stats.csv
+[DEBUG] base: Step completed in 69.27s
+[INFO] base: Executing step 4/5 (Index: 4)
+[INFO] base: Step 4: Starting 'aligned_vs_not_aligned'
+[INFO] base: Step 4: Using data from previous step (0: 3915 row)
+[INFO] description: Aligned: 2718 | Not aligned: 1197 | Total: 3915
+[INFO] base: Step 4: Saved 7289 row to tia_logs/desc_pipe-en_es-4.0-aligned.csv
+[INFO] base: Step 4: Saved 1197 row to tia_logs/desc_pipe-en_es-4.1-not-aligned.csv
+[DEBUG] base: Step completed in 0.07s
+[INFO] base: Executing step 5/5 (Index: 5)
+[INFO] base: Step 5: Starting 'evaluate_align_ds'
+[INFO] comet: Loading CSV file: tia_logs/desc_pipe-en_es-4.0-aligned.csv
+[INFO] comet: No data were dropped
+[INFO] comet: Loading COMET-QE model: Unbabel/wmt22-cometkiwi-da
+[DEBUG] connectionpool: Starting new HTTPS connection (1): huggingface.co:443
+[DEBUG] connectionpool: https://huggingface.co:443 "GET /api/models/Unbabel/wmt22-cometkiwi-da/revision/main HTTP/1.1" 200 2084
+[DEBUG] local: open file: /Users/yo-lo-pregunto/.cache/huggingface/hub/models--Unbabel--wmt22-cometkiwi-da/snapshots/1ad785194e391eebc6c53e2d0776cada8f83179a/checkpoints/model.ckpt
+[DEBUG] connectionpool: https://huggingface.co:443 "HEAD /microsoft/infoxlm-large/resolve/main/tokenizer_config.json HTTP/1.1" 404 0
+[DEBUG] connectionpool: https://huggingface.co:443 "GET /api/models/microsoft/infoxlm-large/tree/main/additional_chat_templates?recursive=False&expand=False HTTP/1.1" 404 64
+[DEBUG] connectionpool: https://huggingface.co:443 "HEAD /microsoft/infoxlm-large/resolve/main/sentencepiece.bpe.model HTTP/1.1" 302 0
+[DEBUG] connectionpool: https://huggingface.co:443 "HEAD /microsoft/infoxlm-large/resolve/main/config.json HTTP/1.1" 307 0
+[DEBUG] connectionpool: https://huggingface.co:443 "HEAD /api/resolve-cache/models/microsoft/infoxlm-large/d616d637f0720deda963cebbfc630657d2b7d3ae/config.json HTTP/1.1" 200 0
+[INFO] base: Encoder model frozen.
+[INFO] comet: Calculating COMET-QE scores for 7289 translation pairs...
+[INFO] comet: COMET-QE score calculation completed successfully
+[INFO] comet: COMET-QE evaluation results:
+[INFO] comet: COMET-QE EVALUATION RESULTS
+[INFO] comet: Source column: en
+[INFO] comet: MT column: es
+[INFO] comet: Number of translations evaluated: 7289
+[INFO] comet: Mean COMET-QE score: 0.8289
+[INFO] comet: Standard deviation: 0.1040
+[INFO] comet: Minimum score: 0.1759
+[INFO] comet: Maximum score: 0.9095
+[INFO] comet: OVERALL QUALITY: excellent
+[INFO] comet: QUALITY DISTRIBUTION:
+[INFO] comet: Excellent : 5972 translations ( 81.9%)
+[INFO] comet: Good      :  981 translations ( 13.5%)
+[INFO] comet: Fair      :  192 translations (  2.6%)
+[INFO] comet: Poor      :  144 translations (  2.0%)
+[INFO] base: Step 5: Saved 7289 row to tia_logs/desc_pipe-en_es-4.2-eval-aligned-cometqe.csv
+[DEBUG] base: Step completed in 73.85s
+[INFO] base: Pipeline 'Description' completed in 144.05s!

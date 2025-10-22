@@ -1,0 +1,32 @@
+[project]
+name = "tia"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "yo-lo-pregunto", email = "junjo.mendoza11@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "colorama>=0.4.6",
+    "langid>=1.1.6",
+    "pandas>=2.3.3",
+    "spacy>=3.8.7",
+    "unbabel-comet>=2.2.7",
+]
+
+[project.scripts]
+tia = "tia:main"
+
+[build-system]
+requires = ["uv_build>=0.9.4,<0.10.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pip>=25.2",
+    "ruff>=0.14.1",
+]
+
+[tool.uv]
+python-preference = "only-managed"

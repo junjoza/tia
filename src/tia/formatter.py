@@ -23,10 +23,27 @@ class ColoredFormatter(logging.Formatter):
     }
 
     def __init__(self, *args, add_color=False, **kwargs):
+        """
+        Initialize the colored formatter.
+
+        Args:
+            add_color: Whether to add ANSI color codes to output
+            *args: Positional arguments passed to logging.Formatter
+            **kwargs: Keyword arguments passed to logging.Formatter
+        """
         super().__init__(*args, **kwargs)
         self.add_color = add_color
 
     def format(self, record):
+        """
+        Format a log record with optional color codes.
+
+        Args:
+            record: Log record to format
+
+        Returns:
+            Formatted log string with optional color codes
+        """
         record.filename = record.filename.split(".")[0]
 
         record.color = self.COLORS[record.levelname] if self.add_color else ""

@@ -9,8 +9,8 @@ StepArgs: TypeAlias = str
 class StepMetaData:
     name: str
     index: int
-    in_files: Optional[Tuple[StepArgs]] = None,
-    out_files: Optional[Tuple[StepArgs]] = None,
+    in_files: Optional[Tuple[StepArgs]] = (None,)
+    out_files: Optional[Tuple[StepArgs]] = (None,)
     save: bool = False
     pull_data: bool = False
     args: Optional[Tuple] = None
@@ -39,6 +39,15 @@ def step(
     """
 
     def decorator(func: Callable) -> Callable:
+        """
+        Inner decorator function that attaches metadata to the step function.
+
+        Args:
+            func: Function to decorate
+
+        Returns:
+            Function with step metadata attached
+        """
         func.__step_metadata__ = StepMetaData(
             name=func.__name__,
             index=index,

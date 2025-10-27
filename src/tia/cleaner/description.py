@@ -14,6 +14,15 @@ CLEAN_DESC_TRANSL_STR = "Traducción realizada con el traductor www.DeepL.com/Tr
 
 
 def clean_credits(text: str) -> tuple[str, list[str]]:
+    """
+    Remove credit information enclosed in square brackets from text.
+
+    Args:
+        text: Input text with potential credits
+
+    Returns:
+        Tuple of (cleaned text, list of removed credit strings)
+    """
     # Credits pattern
     pattern = r"[.!]\s*\[[^\]]+\]\.? ?$"
 
@@ -28,6 +37,18 @@ def clean_credits(text: str) -> tuple[str, list[str]]:
 
 
 def clean_en_desc(text: str) -> tuple[str, list[str]]:
+    """
+    Clean English descriptions by normalizing whitespace and removing credits.
+
+    Args:
+        text: Raw English description text
+
+    Returns:
+        Tuple of (cleaned text, list of removed strings)
+
+    Raises:
+        ValueError: If text is not a string
+    """
     if not isinstance(text, str):
         raise ValueError("Text is not a <str>")
     text = re.sub(r"\s+", " ", text).strip()
@@ -35,6 +56,24 @@ def clean_en_desc(text: str) -> tuple[str, list[str]]:
 
 
 def clean_es_desc(text: str):
+    """
+    Clean Spanish descriptions by removing URLs, credits, and metadata.
+
+    Applies language-specific patterns to remove:
+    - TED URLs
+    - Credit lines (lección de, dirección, animación, etc.)
+    - Translation metadata
+    - Meeting information
+
+    Args:
+        text: Raw Spanish description text
+
+    Returns:
+        Tuple of (cleaned text, list of removed strings)
+
+    Raises:
+        ValueError: If text is not a string
+    """
     if not isinstance(text, str):
         raise ValueError("Text is not a <str>")
     cleaned = []
@@ -95,6 +134,20 @@ def clean_es_desc(text: str):
 
 
 def description_cleaner(row: pd.Series, src_lang: str, tgt_lang: str) -> CleanDesc:
+    """
+    Clean bilingual description text using language-specific cleaning functions.
+
+    Args:
+        row: pandas Series containing source and target language text
+        src_lang: Source language code
+        tgt_lang: Target language code
+
+    Returns:
+        Tuple of (cleaned source text, cleaned target text, removed source list, removed target list)
+
+    Raises:
+        ValueError: If language is not supported
+    """
     match src_lang:
         case str("en"):
             text_src, removed_src = clean_en_desc(row[src_lang])

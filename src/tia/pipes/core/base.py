@@ -13,10 +13,21 @@ from .decorators import StepMetaData, get_step_metadata, is_step_function
 FuncPipe: TypeAlias = Callable[..., Optional[Tuple[pd.DataFrame]]]
 Step: TypeAlias = Tuple[FuncPipe, StepMetaData]
 
-def get_dfs_len(dfs: Tuple[pd.DataFrame]) -> str:
-    txt = ','.join(f'{i}: {len(df)} rows' for i, df in enumerate(dfs))
 
-    return f'({txt[:-1]})'
+def get_dfs_len(dfs: Tuple[pd.DataFrame]) -> str:
+    """
+    Generate a formatted string showing the row count of multiple DataFrames.
+
+    Args:
+        dfs: Tuple of pandas DataFrames
+
+    Returns:
+        Formatted string with DataFrame indices and row counts
+    """
+    txt = ",".join(f"{i}: {len(df)} rows" for i, df in enumerate(dfs))
+
+    return f"({txt[:-1]})"
+
 
 class Pipeline:
     """
@@ -137,6 +148,14 @@ class Pipeline:
         raise ValueError(f"Step '{step}' not found")
 
     def update_step_args(self, step_name: str, *args, **kwargs):
+        """
+        Update the arguments and keyword arguments for a specific step.
+
+        Args:
+            step_name: Name of the step to update
+            *args: Positional arguments to pass to the step
+            **kwargs: Keyword arguments to pass to the step
+        """
         for func, step_info in self.steps:
             if step_name != step_info.name:
                 continue
@@ -220,7 +239,9 @@ class Pipeline:
             results = func(*dfs, *md.args, **md.kwargs)
 
             if results is not None and not isinstance(results, Tuple):
-                raise ValueError(f"Return type for step '{func.__name__} is not DataFrame | None")
+                raise ValueError(
+                    f"Return type for step '{func.__name__} is not DataFrame | None"
+                )
 
             if not md.save:
                 return results if results else ()
@@ -243,7 +264,9 @@ class Pipeline:
         except Exception as e:
             exc_type, exc_value, exc_traceback = sys.exc_info()
             tb_frame = exc_traceback.tb_frame
-            self.logger.error(f"Step {index}: Error in '{md.name}:{tb_frame.f_lineno}': {str(e)}")
+            self.logger.error(
+                f"Step {index}: Error in '{md.name}:{tb_frame.f_lineno}': {str(e)}"
+            )
             raise
 
     def visualize(self):

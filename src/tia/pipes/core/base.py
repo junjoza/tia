@@ -9,6 +9,7 @@ from typing import Callable, List, Optional, Tuple, TypeAlias
 import pandas as pd
 
 from .decorators import StepMetaData, get_step_metadata, is_step_function
+from tia.utils import normalize_doc
 
 FuncPipe: TypeAlias = Callable[..., Optional[Tuple[pd.DataFrame]]]
 Step: TypeAlias = Tuple[FuncPipe, StepMetaData]
@@ -276,7 +277,7 @@ class Pipeline:
         self.logger.info(f" Pipeline: {self.__class__.__name__}")
         self.logger.info("=" * 50)
 
-        for _, step_info in self.steps:
+        for step_func, step_info in self.steps:
             input_source = (
                 "PREVIOUS STEP"
                 if step_info.pull_data
@@ -285,6 +286,8 @@ class Pipeline:
             output_dest = step_info.out_files if step_info.save else "NOT SAVED"
 
             self.logger.info(f"Step {step_info.index}: {step_info.name}")
+            if step_func.__doc__:
+                self.logger.info(f"Description:\n{normalize_doc(step_func.__doc__)}")
             self.logger.info(f"  📥 Input: {input_source}")
             self.logger.info(f"  📤 Output: {output_dest}")
             self.logger.info(

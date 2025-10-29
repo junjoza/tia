@@ -20,7 +20,7 @@ class LanguageValidator:
         self.model = LanguageIdentifier.from_modelstring(model, norm_probs=True)
         self.threashold = threashold
 
-    def validate(self, *, text: str, expected: str) -> bool:
+    def validate(self, *, text: str, expected: str) -> tuple[bool,float]:
         """
         Validate if text matches the expected language.
 
@@ -34,5 +34,5 @@ class LanguageValidator:
         pred, prob = self.model.classify(text)
 
         if pred == expected and prob >= self.threashold:
-            return True
-        return False
+            return [True, prob, pred]
+        return [False, prob, pred]

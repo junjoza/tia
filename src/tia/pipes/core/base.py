@@ -242,7 +242,7 @@ class Pipeline:
 
             if results is not None and not isinstance(results, Tuple):
                 raise ValueError(
-                    f"Return type for step '{func.__name__} is not DataFrame | None"
+                    f"Return type for step '{func.__name__} is not DataFrame | None ({type(results)})"
                 )
 
             if not md.save:

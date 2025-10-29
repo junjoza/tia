@@ -1,3 +1,4 @@
+from typing import Optional
 from langid.langid import LanguageIdentifier, model
 
 
@@ -19,7 +20,7 @@ class LanguageValidator:
         self.model = LanguageIdentifier.from_modelstring(model, norm_probs=True)
         self.threashold = threashold
 
-    def validate(self, *, text: str, lang_expect: str) -> bool:
+    def validate(self, *, text: str, expected: str) -> bool:
         """
         Validate if text matches the expected language.
 
@@ -30,8 +31,8 @@ class LanguageValidator:
         Returns:
             True if detected language matches expected language with sufficient confidence
         """
-        lang_predict, prob = self.model.classify(text)
+        pred, prob = self.model.classify(text)
 
-        if lang_predict == lang_expect and prob >= self.threashold:
+        if pred == expected and prob >= self.threashold:
             return True
         return False

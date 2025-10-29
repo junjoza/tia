@@ -1,11 +1,10 @@
-import os
 import argparse
-
+import os
 from logging import Logger
 from pathlib import Path
 
 from tia.logger import get_logger
-from tia.pipes import Description
+from tia.pipes import PipelineController
 
 os.environ["TOKENIZERS_PARALLELISM"] = "true"
 
@@ -63,6 +62,13 @@ def main() -> None:
         action="store_true",
         default=False,
     )
+    parser.add_argument(
+        "-p",
+        "--pipes",
+        choices=["title", "desc", "all"],
+        default="all",
+        help="Select which pipeline(s) to run",
+    )
 
     args = parser.parse_args()
     log_level = args.log_level
@@ -73,18 +79,11 @@ def main() -> None:
     logger = setup_logger(log_dir, log_level, save_progress)
     logger.info("Logging setup successfully")
 
-    pipe = Description(
-        log_dir,
-        src_csv,
-        tgt_csv,
-        args.column,
-        args.index,
-        src_lang=args.src,
-        tgt_lang=args.tgt,
-    )
-
-    pipe.setup()
-    pipe.save_all_steps()
-    pipe.visualize()
-
-    pipe.run()
+    controller = PipelineController(
+            src_csv=src_csv,
+            tgt_csv=tgt_csv,
+            src_lang=args.src,
+            tgt_lang=args.tgt,
+            log_dir=log_dir
+            )
+    controller.run(args.pipes)

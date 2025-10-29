@@ -47,6 +47,8 @@ class Description(Pipeline):
 
     def __init__(
         self,
+        name,
+        *,
         out_dir: Path,
         src_file: Path,
         tgt_file: Path,
@@ -69,13 +71,12 @@ class Description(Pipeline):
             tgt_lang: Target language code (optional, inferred from filename if not provided)
             prefix: Prefix for output filenames
         """
-        pass
 
         # Logger
         self.logger = logging.getLogger()
 
         # Init Pipeline
-        super().__init__(logger=self.logger)
+        super().__init__(name, logger=self.logger)
 
         # Pipefiles
         self.src_lang = get_lang_from_file(src_lang, src_file)

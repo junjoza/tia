@@ -1,5 +1,4 @@
 import sys
-import traceback
 import time
 from copy import deepcopy
 from logging import Logger
@@ -8,8 +7,9 @@ from typing import Callable, List, Optional, Tuple, TypeAlias
 
 import pandas as pd
 
-from .decorators import StepMetaData, get_step_metadata, is_step_function
 from tia.utils import normalize_doc
+
+from .decorators import StepMetaData, get_step_metadata, is_step_function
 
 FuncPipe: TypeAlias = Callable[..., Optional[Tuple[pd.DataFrame]]]
 Step: TypeAlias = Tuple[FuncPipe, StepMetaData]
@@ -50,13 +50,14 @@ class Pipeline:
         pipeline.run()
     """
 
-    def __init__(self, *, logger: Optional[Logger]):
+    def __init__(self, name, *, logger: Optional[Logger]):
         """
         Initialize the pipeline
 
         Args:
             logger (logging.Logger, optionla): Logger instance. If None create one.
         """
+        self.name = name
         self.logger = logger
         self.steps = self._collect_steps()
         self._validate_steps_indices()
@@ -274,7 +275,7 @@ class Pipeline:
         """
         Print pipeline structure.
         """
-        self.logger.info(f" Pipeline: {self.__class__.__name__}")
+        self.logger.info(f"Visualizing Pipeline: '{self.__class__.__name__}'")
         self.logger.info("=" * 50)
 
         for step_func, step_info in self.steps:

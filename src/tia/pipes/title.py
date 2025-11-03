@@ -5,7 +5,6 @@ from typing import Optional, Tuple
 import pandas as pd
 from pandas import DataFrame
 from tqdm import tqdm
-from transformers import pipeline
 
 from tia.evaluators import LanguageValidator
 from tia.languages import Langauge, get_langauge
@@ -172,8 +171,8 @@ class Title(Pipeline):
         md = md.set_index(self.index)
         df = df.set_index(self.index)
 
-        md['duplicate_title'] = df[self.src_lang.name] == df[self.tgt_lang.name]
-        analyze_class(md, 'duplicate_title', log=self.logger.info)
+        md["duplicate_title"] = df[self.src_lang.name] == df[self.tgt_lang.name]
+        analyze_class(md, "duplicate_title", log=self.logger.info)
         return (md,)
 
     # @step(index=4)

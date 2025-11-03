@@ -88,17 +88,26 @@ class Title(Pipeline):
         self.set_files(
             "get_missing_langs",
             input_files=(f"{self.prefix}-1.0-merge_data.csv",),
-            output_files=(f"{self.prefix}-metadata.csv",),
+            output_files=(f"{self.prefix}-2.0-metadata.csv",),
         )
 
         self.set_files(
-            "transl_missing_tgt",
+            "get_duplicates",
             input_files=(
                 f"{self.prefix}-1.0-merge_data.csv",
-                f"{self.prefix}-metadata.csv",
+                f"{self.prefix}-2.0-metadata.csv",
             ),
-            output_files=(f"{self.prefix}-3.0-transl-miss-{self.tgt_lang.name}.csv",),
+            output_files=(f"{self.prefix}-3.0-metadata.csv",),
         )
+
+        # self.set_files(
+        #     "transl_missing_tgt",
+        #     input_files=(
+        #         f"{self.prefix}-1.0-merge_data.csv",
+        #         f"{self.prefix}-metadata.csv",
+        #     ),
+        #     output_files=(f"{self.prefix}-3.0-transl-miss-{self.tgt_lang.name}.csv",),
+        # )
 
     @step(index=1)
     def merge_src_tgt_files(
@@ -159,36 +168,45 @@ class Title(Pipeline):
         return (df.drop(columns=[src, tgt, "speaker"]),)
 
     @step(index=3)
-    def transl_missing_tgt(self, df: DataFrame, md_df: DataFrame) -> Tuple[DataFrame]:
-        src = self.src_lang.name
-        tgt = self.tgt_lang.name
-
+    def get_duplicates(self, df: DataFrame, md: DataFrame) -> tuple[DataFrame]:
+        md = md.set_index(self.index)
         df = df.set_index(self.index)
-        md_df = md_df.set_index(self.index)
 
-        self.logger.debug(f"Instantiating {src} -> {tgt} Translator...")
-        src2tgt = pipeline(
-            "translation",
-            model="facebook/nllb-200-distilled-1.3B",
-            src_lang="eng_Latn",
-            tgt_lang="spa_Latn",
-            device="mps",
-        )
-        self.logger.debug("Translator ready.")
+        md['duplicate_title'] = df[self.src_lang.name] == df[self.tgt_lang.name]
+        analyze_class(md, 'duplicate_title', log=self.logger.info)
+        return (md,)
 
-        indices = md_df[~md_df["valid_" + tgt]].index
-        sentences = df.loc[indices, src].tolist()
-
-        self.logger.info(f"Translating {len(indices)} sentences...")
-        batch_size = 16
-        tgt_sentences = []
-        for i in tqdm(
-            range(0, len(sentences), batch_size), desc=f"NLLB Translation: {src}->{tgt}"
-        ):
-            batch_en = sentences[i : i + batch_size]
-            translations = src2tgt(batch_en, batch_size=batch_size)
-            tgt_sentences.extend([t["translation_text"] for t in translations])
-        df.loc[indices, tgt] = tgt_sentences
-        self.logger.info("Done")
-
-        return (df.loc[indices],)
+    # @step(index=4)
+    # def transl_missing_tgt(self, df: DataFrame, md_df: DataFrame) -> Tuple[DataFrame]:
+    #     src = self.src_lang.name
+    #     tgt = self.tgt_lang.name
+    #
+    #     df = df.set_index(self.index)
+    #     md_df = md_df.set_index(self.index)
+    #
+    #     self.logger.debug(f"Instantiating {src} -> {tgt} Translator...")
+    #     src2tgt = pipeline(
+    #         "translation",
+    #         model="facebook/nllb-200-distilled-1.3B",
+    #         src_lang="eng_Latn",
+    #         tgt_lang="spa_Latn",
+    #         device="mps",
+    #     )
+    #     self.logger.debug("Translator ready.")
+    #
+    #     indices = md_df[~md_df["valid_" + tgt]].index
+    #     sentences = df.loc[indices, src].tolist()
+    #
+    #     self.logger.info(f"Translating {len(indices)} sentences...")
+    #     batch_size = 16
+    #     tgt_sentences = []
+    #     for i in tqdm(
+    #         range(0, len(sentences), batch_size), desc=f"NLLB Translation: {src}->{tgt}"
+    #     ):
+    #         batch_en = sentences[i : i + batch_size]
+    #         translations = src2tgt(batch_en, batch_size=batch_size)
+    #         tgt_sentences.extend([t["translation_text"] for t in translations])
+    #     df.loc[indices, tgt] = tgt_sentences
+    #     self.logger.info("Done")
+    #
+    #     return (df.loc[indices],)

@@ -5,6 +5,7 @@ from typing import Optional, Tuple
 import pandas as pd
 from pandas import DataFrame
 from tqdm import tqdm
+from rapidfuzz import fuzz
 
 from tia.evaluators import LanguageValidator
 from tia.languages import Langauge, get_langauge
@@ -99,6 +100,15 @@ class Title(Pipeline):
             output_files=(f"{self.prefix}-3.0-metadata.csv",),
         )
 
+        self.set_files(
+            "speaker_detection",
+            input_files=(
+                f"{self.prefix}-1.0-merge_data.csv",
+                f"{self.prefix}-3.0-metadata.csv",
+            ),
+            output_files=(f"{self.prefix}-4.0-metadata.csv",),
+        )
+
         # self.set_files(
         #     "transl_missing_tgt",
         #     input_files=(
@@ -173,6 +183,106 @@ class Title(Pipeline):
 
         md["duplicate_title"] = df[self.src_lang.name] == df[self.tgt_lang.name]
         analyze_class(md, "duplicate_title", log=self.logger.info)
+        return (md,)
+
+    @step(index=4)
+    def speaker_detection(self, df: DataFrame, md: DataFrame) -> tuple[DataFrame]:
+        """
+        Detect if speaker name appears in title using fuzzy matching.
+
+        Uses a hybrid approach:
+        1. First tries full speaker name (more precise)
+        2. Then tries individual words (catches partial matches)
+        3. Returns best match with highest score
+
+        Args:
+            df: DataFrame with title columns and speaker column
+            md: Metadata DataFrame to store results
+
+        Returns:
+            Tuple containing updated metadata DataFrame
+        """
+        md = md.set_index(self.index)
+        df = df.set_index(self.index)
+
+        def speaker_in_title(row, threshold=70):
+            """
+            Check if speaker name appears in title using fuzzy matching.
+
+            Strategy:
+            - Full name matching: precise for exact or near-exact names
+            - Average word-by-word matching: captures partial but balanced matches
+            - Uses best score between both approaches
+
+            Args:
+                row: DataFrame row with 'speaker' and title columns
+                threshold: Minimum fuzzy match score (0-100) to consider a match
+
+            Returns:
+                List of matched columns with scores, or None if no matches
+            """
+            speaker_raw = str(row["speaker"]).strip()
+            if not speaker_raw or speaker_raw.lower() == "nan":
+                return None
+
+            # Normalize name
+            speaker_clean = speaker_raw.lower()
+            speaker_words = [w for w in speaker_clean.split() if len(w) > 2]
+
+            if not speaker_words:
+                return None
+
+            matched_cols = []
+
+            # Wrap the column loop with tqdm
+            for col in tqdm([self.src_lang.name, self.tgt_lang.name], desc="Columns", leave=False):
+                title = str(row[col]).lower().strip()
+                if not title or title == "nan":
+                    continue
+
+                # --- Approach 1: Full name ---
+                full_name_score = fuzz.partial_ratio(speaker_clean, title)
+                best_score = full_name_score
+                match_method = "full"
+
+                # --- Approach 2: Word-by-word average ---
+                word_scores = []
+                # tqdm for words
+                for i, word in enumerate(tqdm(speaker_words, desc="Words", leave=False)):
+                    score = fuzz.partial_ratio(word, title)
+
+                    # Slight boost for last name (often most distinctive)
+                    if i == len(speaker_words) - 1:
+                        score = min(100, score)
+
+                    word_scores.append(score)
+
+                if word_scores:
+                    avg_score = sum(word_scores) / len(word_scores)
+                    if avg_score > best_score:
+                        best_score = avg_score
+                        match_method = f"avg:{','.join(speaker_words)}"
+
+                # Record if above threshold
+                if best_score >= threshold:
+                    matched_cols.append(f"{col}:{best_score:.2f}:{match_method}")
+
+            return matched_cols if matched_cols else None
+
+        # Apply speaker detection
+        self.logger.info("Detecting speaker names in titles...")
+        md["speaker_in_title"] = df.progress_apply(speaker_in_title, axis=1)
+
+        # Create boolean column for easy filtering
+        md["has_speaker_in_title"] = md["speaker_in_title"].notna()
+
+        # Log statistics
+        matches = md["has_speaker_in_title"].sum()
+        total = len(md)
+        self.logger.info(
+            f"Found speaker in title: {matches}/{total} ({matches / total * 100:.1f}%)"
+        )
+
         return (md,)
 
     # @step(index=4)

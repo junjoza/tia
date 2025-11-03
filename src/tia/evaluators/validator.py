@@ -32,6 +32,7 @@ class LanguageValidator:
             True if detected language matches expected language with sufficient confidence
         """
         pred, prob = self.model.classify(text)
+        prob = round(prob * 100, 4)
 
         if pred == expected and prob >= self.threashold:
             return [True, prob, pred]

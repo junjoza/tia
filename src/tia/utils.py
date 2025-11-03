@@ -16,7 +16,7 @@ def normalize_doc(doc: str, indent=2) -> str:
 
 def analyze_class(df: DataFrame, target_col: str, log=None) -> None:
     p = log if log else print
-    p(f"=== ANALYSIS on feature '{target_col}'validate_columns ===")
+    p(f"=== ANALYSIS on feature '{target_col}' ===")
     p(f"Total samples: {len(df)}")
     p(f"Unique classes: {df[target_col].nunique()}")
     p(f"Classes: {sorted(df[target_col].unique().tolist())}")

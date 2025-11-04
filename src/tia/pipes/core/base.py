@@ -50,7 +50,7 @@ class Pipeline:
         pipeline.run()
     """
 
-    def __init__(self, name, *, logger: Optional[Logger]):
+    def __init__(self, name, *, logger: Optional[Logger], force=False):
         """
         Initialize the pipeline
 
@@ -61,6 +61,12 @@ class Pipeline:
         self.logger = logger
         self.steps = self._collect_steps()
         self._validate_steps_indices()
+
+        if not force:
+            return
+
+        for _, info in self.steps:
+            info.force = True
 
     def _collect_steps(self) -> List[Step]:
         """
@@ -214,6 +220,22 @@ class Pipeline:
 
         self.logger.info(f"Step {index}: Starting '{md.name}'")
 
+        if not md.force and output_files:
+            all_outputs_exist = all(Path(file).exists() for file in output_files)
+
+            if all_outputs_exist:
+                self.logger.warning(
+                    f"Step {index}: Output file(s) already exist. Skipping execution and loading cached data."
+                )
+                cached_results = []
+                for file in output_files:
+                    df = pd.read_csv(file)
+                    cached_results.append(df)
+                    self.logger.info(
+                        f"Step {index}: Loaded {len(df)} rows from cached file ({file})"
+                    )
+                return tuple(cached_results)
+
         try:
             # Read input csv
             if md.pull_data:
@@ -240,9 +262,11 @@ class Pipeline:
 
             results = func(*dfs, *md.args, **md.kwargs)
 
-            if results is not None and not isinstance(results, Tuple):
+            if results is not None and (
+                not isinstance(results, Tuple) and not isinstance(results, pd.DataFrame)
+            ):
                 raise ValueError(
-                    f"Return type for step '{func.__name__} is not DataFrame | None ({type(results)})"
+                    f"Return type for step '{func.__name__} is not DataFrame | None. Is ({type(results)})"
                 )
 
             if not md.save:

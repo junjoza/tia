@@ -1,16 +1,17 @@
+import json
 import logging
 from pathlib import Path
 from typing import Optional, Tuple
 
 import pandas as pd
 from pandas import DataFrame
-from tqdm import tqdm
 from rapidfuzz import fuzz
+from tqdm import tqdm
 
 from tia.evaluators import LanguageValidator
 from tia.languages import Langauge, get_langauge
 from tia.pipes.core import Pipeline, step
-from tia.utils import analyze_class
+from tia.utils import analyze_class, pair_frequency_analysis
 
 tqdm.pandas()
 
@@ -42,6 +43,27 @@ def get_lang_from_file(lang: Optional[str], file: Optional[Path] = None) -> Lang
 
 
 class Title(Pipeline):
+    """
+    Pipeline for processing and analyzing bilingual TED Talk titles.
+
+    This pipeline performs several quality checks on bilingual title data:
+    - Merges source and target language datasets
+    - Validates language correctness using language detection
+    - Detects duplicate titles across languages
+    - Identifies speaker names appearing in titles using fuzzy matching
+
+    Attributes:
+        logger: Logger instance for pipeline operations
+        src_lang: Source language metadata
+        tgt_lang: Target language metadata
+        src_file: Path to source language CSV file
+        tgt_file: Path to target language CSV file
+        prefix: Output file prefix for intermediate results
+        lang_val: Language validator with 0.65 probability threshold
+        column: Name of the column containing title text
+        index: Name of the column to use as unique identifier
+    """
+
     def __init__(
         self,
         name,
@@ -55,6 +77,20 @@ class Title(Pipeline):
         tgt_lang: Optional[str] = None,
         prefix: str = "title_pipe",
     ) -> None:
+        """
+        Initialize the Title pipeline.
+
+        Args:
+            name: Pipeline instance name
+            out_dir: Directory for output files
+            src_file: Path to source language CSV file
+            tgt_file: Path to target language CSV file
+            column: Column name containing title text
+            index: Column name for unique identifier (default: "talk_id")
+            src_lang: Source language code (e.g., 'en'). If None, inferred from filename
+            tgt_lang: Target language code (e.g., 'es'). If None, inferred from filename
+            prefix: Prefix for output filenames (default: "title_pipe")
+        """
         # Logger
         self.logger = logging.getLogger(__name__)
 
@@ -88,7 +124,10 @@ class Title(Pipeline):
         self.set_files(
             "get_missing_langs",
             input_files=(f"{self.prefix}-1.0-merge_data.csv",),
-            output_files=(f"{self.prefix}-2.0-metadata.csv",),
+            output_files=(
+                f"{self.prefix}-2.0-metadata.csv",
+                f"{self.prefix}-2.1-combination.csv",
+            ),
         )
 
         self.set_files(
@@ -156,16 +195,42 @@ class Title(Pipeline):
 
     @step(index=2)
     def get_missing_langs(self, df: DataFrame) -> Tuple[DataFrame]:
+        """
+        Validate language correctness and detect translation direction.
+
+        Uses language detection to verify that text in each language column
+        matches the expected language. Creates probability and prediction columns
+        for both source and target languages. Also determines the translation
+        direction based on which language appears to be the original.
+
+        Args:
+            df: DataFrame with source and target language title columns
+
+        Returns:
+            Tuple containing metadata DataFrame with language validation results:
+                - prob_{lang}: Detection probability for each language
+                - pred_{lang}: Predicted language code for each text
+                - translated_from: Inferred translation direction (e.g., 'en_to_es')
+        """
         df = df.set_index(self.index)
 
         src = self.src_lang.name
         tgt = self.tgt_lang.name
-        valid_tgt = "valid_" + tgt
+
+        prob_src = "prob_" + src
+        pred_src = "pred_" + src
         prob_tgt = "prob_" + tgt
         pred_tgt = "pred_" + tgt
 
-        # Let's assume all the sentences are in English, hopping COMET-QE can detect if not.
-        df[[valid_tgt, prob_tgt, pred_tgt]] = (
+        df[[prob_src, pred_src]] = (
+            df[src]
+            .progress_apply(
+                lambda text: self.lang_val.validate(text=text, expected=src)
+            )
+            .apply(pd.Series)
+        )
+
+        df[[prob_tgt, pred_tgt]] = (
             df[tgt]
             .progress_apply(
                 lambda text: self.lang_val.validate(text=text, expected=tgt)
@@ -173,11 +238,52 @@ class Title(Pipeline):
             .apply(pd.Series)
         )
 
-        analyze_class(df, valid_tgt, log=self.logger.info)
-        return (df.drop(columns=[src, tgt, "speaker"]),)
+        def translated_from(row) -> str:
+            """Infer translation direction based on language predictions."""
+            s = (
+                src
+                if row[pred_src] == src
+                else tgt
+                if row[pred_src] == tgt
+                else "other"
+            )
+            t = (
+                tgt
+                if row[pred_tgt] == tgt
+                else src
+                if row[pred_tgt] == src
+                else "other"
+            )
+            return s + "_to_" + t
+
+        df["translation"] = df.apply(translated_from, axis=1)
+        analyze_class(df, "translation", log=self.logger.info)
+
+        # Analysis
+        full_counts, metrics = pair_frequency_analysis(
+            df, columns=[pred_src, pred_tgt], labels=[src, tgt], new_names=['src', 'tgt']
+        )
+        self.logger.info("Pair frequency analysis")
+        self.logger.info(f"Combination Table\n{full_counts[['src', 'tgt', "freq"]]}")
+        self.logger.info(f"Metrics: {json.dumps(metrics, indent=2)}")
+        return (df.drop(columns=[src, tgt, "speaker"]), full_counts)
 
     @step(index=3)
     def get_duplicates(self, df: DataFrame, md: DataFrame) -> tuple[DataFrame]:
+        """
+        Detect duplicate titles between source and target languages.
+
+        Identifies cases where the title text is identical in both languages,
+        which may indicate missing translation or copy-paste errors.
+
+        Args:
+            df: DataFrame with source and target language title columns
+            md: Metadata DataFrame to store results
+
+        Returns:
+            Tuple containing updated metadata DataFrame with 'duplicate_title'
+            boolean column indicating whether titles are identical
+        """
         md = md.set_index(self.index)
         df = df.set_index(self.index)
 
@@ -235,7 +341,9 @@ class Title(Pipeline):
             matched_cols = []
 
             # Wrap the column loop with tqdm
-            for col in tqdm([self.src_lang.name, self.tgt_lang.name], desc="Columns", leave=False):
+            for col in tqdm(
+                [self.src_lang.name, self.tgt_lang.name], desc="Columns", leave=False
+            ):
                 title = str(row[col]).lower().strip()
                 if not title or title == "nan":
                     continue
@@ -248,7 +356,9 @@ class Title(Pipeline):
                 # --- Approach 2: Word-by-word average ---
                 word_scores = []
                 # tqdm for words
-                for i, word in enumerate(tqdm(speaker_words, desc="Words", leave=False)):
+                for i, word in enumerate(
+                    tqdm(speaker_words, desc="Words", leave=False)
+                ):
                     score = fuzz.partial_ratio(word, title)
 
                     # Slight boost for last name (often most distinctive)

@@ -12,6 +12,7 @@ class StepMetaData:
     in_files: Optional[Tuple[StepArgs]] = (None,)
     out_files: Optional[Tuple[StepArgs]] = (None,)
     save: bool = False
+    force: bool = False
     pull_data: bool = False
     args: Optional[Tuple] = None
     kwargs: Optional[Dict] = None
@@ -22,6 +23,7 @@ def step(
     in_files: Optional[Tuple[StepArgs]] = None,
     out_files: Optional[Tuple[StepArgs]] = None,
     save: bool = False,
+    force: bool = False,
     pull_data: bool = False,
     *args,
     **kwargs,
@@ -55,6 +57,7 @@ def step(
             out_files=out_files,
             save=save,
             pull_data=pull_data,
+            force=force,
             args=args,
             kwargs=kwargs,
         )

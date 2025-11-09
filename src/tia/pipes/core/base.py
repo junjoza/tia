@@ -269,6 +269,9 @@ class Pipeline:
                     f"Return type for step '{func.__name__} is not DataFrame | None. Is ({type(results)})"
                 )
 
+            if not results:
+                return ()
+
             if not md.save:
                 return results if results else ()
 

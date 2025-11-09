@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -7,11 +8,12 @@ import pandas as pd
 from pandas import DataFrame
 from rapidfuzz import fuzz
 from tqdm import tqdm
+from transformers import pipeline
 
 from tia.evaluators import LanguageValidator
 from tia.languages import Langauge, get_langauge
 from tia.pipes.core import Pipeline, step
-from tia.utils import analyze_class, pair_frequency_analysis
+from tia.utils import analyze_class, pair_frequency_analysis, translate
 
 tqdm.pandas()
 
@@ -148,6 +150,38 @@ class Title(Pipeline):
             output_files=(f"{self.prefix}-4.0-metadata.csv",),
         )
 
+        self.set_files(
+            "detect_quotes",
+            input_files=(
+                f"{self.prefix}-1.0-merge_data.csv",
+                f"{self.prefix}-4.0-metadata.csv",
+            ),
+            output_files=(f"{self.prefix}-5.0-metadata.csv",),
+        )
+
+        self.set_files(
+            "translation_action",
+            input_files=(f"{self.prefix}-5.0-metadata.csv",),
+            output_files=(f"{self.prefix}-6.0-metadata.csv",),
+        )
+
+        self.set_files(
+            "get_translation_direction",
+            input_files=(f"{self.prefix}-6.0-metadata.csv",),
+            output_files=(f"{self.prefix}-7.0-metadata.csv",),
+        )
+
+        self.set_files(
+            "translate",
+            input_files=(
+                f"{self.prefix}-1.0-merge_data.csv",
+                f"{self.prefix}-7.0-metadata.csv",
+            ),
+            output_files=(
+                f"{self.prefix}-{self.src_lang.name}_to_{self.tgt_lang.name}.csv",
+            ),
+        )
+
         # self.set_files(
         #     "transl_missing_tgt",
         #     input_files=(
@@ -261,10 +295,13 @@ class Title(Pipeline):
 
         # Analysis
         full_counts, metrics = pair_frequency_analysis(
-            df, columns=[pred_src, pred_tgt], labels=[src, tgt], new_names=['src', 'tgt']
+            df,
+            columns=[pred_src, pred_tgt],
+            labels=[src, tgt],
+            new_names=["src", "tgt"],
         )
         self.logger.info("Pair frequency analysis")
-        self.logger.info(f"Combination Table\n{full_counts[['src', 'tgt', "freq"]]}")
+        self.logger.info(f"Combination Table\n{full_counts[['src', 'tgt', 'freq']]}")
         self.logger.info(f"Metrics: {json.dumps(metrics, indent=2)}")
         return (df.drop(columns=[src, tgt, "speaker"]), full_counts)
 
@@ -395,37 +432,226 @@ class Title(Pipeline):
 
         return (md,)
 
-    # @step(index=4)
-    # def transl_missing_tgt(self, df: DataFrame, md_df: DataFrame) -> Tuple[DataFrame]:
-    #     src = self.src_lang.name
-    #     tgt = self.tgt_lang.name
-    #
-    #     df = df.set_index(self.index)
-    #     md_df = md_df.set_index(self.index)
-    #
-    #     self.logger.debug(f"Instantiating {src} -> {tgt} Translator...")
-    #     src2tgt = pipeline(
-    #         "translation",
-    #         model="facebook/nllb-200-distilled-1.3B",
-    #         src_lang="eng_Latn",
-    #         tgt_lang="spa_Latn",
-    #         device="mps",
-    #     )
-    #     self.logger.debug("Translator ready.")
-    #
-    #     indices = md_df[~md_df["valid_" + tgt]].index
-    #     sentences = df.loc[indices, src].tolist()
-    #
-    #     self.logger.info(f"Translating {len(indices)} sentences...")
-    #     batch_size = 16
-    #     tgt_sentences = []
-    #     for i in tqdm(
-    #         range(0, len(sentences), batch_size), desc=f"NLLB Translation: {src}->{tgt}"
-    #     ):
-    #         batch_en = sentences[i : i + batch_size]
-    #         translations = src2tgt(batch_en, batch_size=batch_size)
-    #         tgt_sentences.extend([t["translation_text"] for t in translations])
-    #     df.loc[indices, tgt] = tgt_sentences
-    #     self.logger.info("Done")
-    #
-    #     return (df.loc[indices],)
+    @step(index=5)
+    def detect_quotes(self, df: DataFrame, md_df: DataFrame) -> Tuple[DataFrame]:
+        df = df.set_index(self.index)
+        md_df = md_df.set_index(self.index)
+
+        md_df["has_quotation"] = df[self.tgt_lang.name].apply(
+            lambda txt: bool(re.search(r'["""]', txt))
+        )
+        return (md_df,)
+
+    @step(index=6)
+    def translation_action(self, md_df: DataFrame) -> Tuple[DataFrame]:
+        md_df = md_df.set_index(self.index)
+
+        def decision(row) -> str:
+            """
+            Decide whether a pair of sentences should be translated, used as-is, or dropped.
+
+            Rules:
+            - If the title has the speaker or is duplicated → "needs_translation"
+            - If translation == "en_to_es" → "use_as_is" (quotes ignored)
+            - For all other translations:
+                - If has quotes → "drop"
+                - Else → "needs_translation"
+            """
+            t = str(row.get("translation", "")).strip().lower()
+            dup = row.get("duplicate_title", False)
+            speaker = row.get("has_speaker_in_title", False)
+            quotes = row.get("has_quotation", False)
+
+            # Universal condition: speaker or duplicate → always needs translation
+            if speaker or (dup and not quotes):
+                return "needs_translation"
+
+            # Handle by translation type
+            match t:
+                case "en_to_es" | "en_to_other" | "es_to_es":
+                    # Valid direct translation, quotes ignored
+                    return "use_as_is"
+
+                case (
+                    "en_to_en"
+                    | "es_to_en"
+                    | "es_to_other"
+                    | "other_to_es"
+                    | "other_to_en"
+                    | "other_to_other"
+                ):
+                    # For these, quotes are suspicious → drop
+                    if quotes:
+                        return "drop"
+                    return "needs_translation"
+
+                case _:
+                    # Unknown translation type → safest option
+                    return "needs_translation"
+
+        md_df["action"] = md_df.progress_apply(decision, axis=1)
+        analyze_class(md_df, "action", self.logger.info)
+        return (md_df,)
+
+    @step(index=7)
+    def get_translation_direction(self, md_df: DataFrame) -> Tuple[DataFrame]:
+        md_df = md_df.set_index(self.index)
+        src = self.src_lang.name
+        tgt = self.tgt_lang.name
+
+        def direction(row) -> str:
+            t = str(row["translation"]).strip().lower()
+            speaker = row.get("has_speaker_in_title", False)
+            action = row["action"]
+            src_prob = row["prob_" + src]
+            tgt_prob = row["prob_" + tgt]
+
+            if action == "drop":
+                return "drop"
+
+            match t:
+                case (
+                    "en_to_es" | "en_to_other" | "other_to_es"
+                ):  # 97.93% will fall here
+                    return "en_to_es"
+                case "en_to_en":  # 0.77%
+                    # English seems to be OK and there is no contamination of the speaker
+                    if src_prob > 85.0 and tgt_prob > 85.0 and not speaker:
+                        return "en_to_es"
+                    # Speaker contamination, better to drop
+                    if src_prob > 85.0 and tgt_prob > 85.0 and speaker:
+                        return "drop"
+                    # Src is good but tgt not let's drop. Might be bad quality src.
+                    if src_prob > 85.0 and tgt_prob < 50.0:
+                        return "drop"
+                    # src doesn't look godd
+                    if src_prob < 50:
+                        return "drop"
+                    return "en_to_es"
+                case "es_to_es":  # 0.61%
+                    if src_prob < 85.0:  # Not sure about es, probably it is English
+                        return "en_to_es"
+                    return "es_to_en"
+                case "other_to_other":
+                    if (
+                        src_prob + tgt_prob < 75.0
+                    ):  # Model is not sure about the other languages
+                        # better to drop, are not good quality strings.
+                        return "drop"
+                    return "en_to_es"
+                case "other_to_en":  # 0.08%
+                    # Model is not sure if it is indeed other language, so text might not be worth
+                    # to translate
+                    if src_prob < 50.0 and tgt_prob > 85.0:
+                        return "drop"
+                    return "en_to_es"
+                case "es_to_other" | "es_to_en":  # 0.06%
+                    return "es_to_en"
+
+        md_df["direction"] = md_df.apply(direction, axis=1)
+        analyze_class(md_df, "direction", self.logger.info)
+        return (md_df,)
+
+    @step(index=8)
+    def translate(self, df: DataFrame, md_df: DataFrame) -> Tuple[DataFrame]:
+        md_df = md_df.set_index(self.index)
+        df = df.set_index(self.index)
+        src = self.src_lang.name
+        tgt = self.tgt_lang.name
+
+        self.logger.debug(f"Instantiating {src} -> {tgt} Translator...")
+        src2tgt = pipeline(
+            "translation",
+            model="facebook/nllb-200-distilled-1.3B",
+            src_lang="eng_Latn",
+            tgt_lang="spa_Latn",
+            device="mps",
+        )
+        self.logger.debug("Translator ready.")
+
+        self.logger.debug(f"Instantiating {tgt} -> {src} Translator...")
+        tgt2src = pipeline(
+            "translation",
+            model="facebook/nllb-200-distilled-1.3B",
+            src_lang="spa_Latn",
+            tgt_lang="eng_Latn",
+            device="mps",
+        )
+        self.logger.debug("Translator ready.")
+
+        def transl(row: DataFrame) -> Tuple[str, str]:
+            action = row["action"]
+            translation = row["translation"]
+            direction = row["direction"]
+            src_col = row[src]
+            tgt_col = row[tgt]
+
+            if action == "use_as_is" and translation in [
+                "en_to_ese",
+                "other_to_es",
+                "en_to_other",
+            ]:
+                return src_col, tgt_col
+
+            if direction == "en_to_es":
+                translation = src2tgt(src_col, batch_size=1)
+                return src_col, translation
+
+            if direction == "es_to_en":
+                translation = tgt2src(src_col, batch_size=1)
+                return translation, src_col
+
+        # Drop unuseful sentences
+        md_df = md_df[(md_df["action"] != "drop") & (md_df["direction"] != "drop")]
+        # Get usefull sentences
+        sentences_df = df.loc[md_df.index, :]
+        # Merge metadata with translation pairl
+        valid_sentences = pd.merge(
+            sentences_df, md_df, left_index=True, right_index=True
+        )
+        # Remove translation which we are going to use 'as is'
+        to_translate = valid_sentences[
+            (valid_sentences["action"] != "use_as_is")
+            | (
+                (valid_sentences["action"] == "use_as_is")
+                & (
+                    ~valid_sentences["translation"].isin(
+                        ["en_to_es", "other_to_es", "en_to_other"]
+                    )
+                )
+            )
+        ]
+        self.logger.info(
+            f"Dropped: {len(df) - len(md_df)} ({(len(df) - len(md_df)) / len(df) * 100:.2f}%)"
+        )
+        self.logger.info(
+            f"md: {len(md_df)}, sentences: {len(sentences_df)} valid_sentences: {len(valid_sentences)}, to translate {len(to_translate)}"
+        )
+
+        src_to_tgt_sentences = to_translate[
+            to_translate["direction"] == src + "_to_" + tgt
+        ]
+        self.logger.info(
+            f"Sentences to translate from {src} to {tgt}: {len(src_to_tgt_sentences)}/{len(to_translate)}"
+        )
+        sentences = src_to_tgt_sentences[src].tolist()
+        translations = translate(src2tgt, sentences)
+        pair = [
+            (s, t) for s, t in zip(src_to_tgt_sentences[src].tolist(), translations)
+        ]
+        valid_sentences.loc[src_to_tgt_sentences.index, [src, tgt]] = pair
+
+        tgt_to_src_sentences = to_translate[
+            to_translate["direction"] == tgt + "_to_" + src
+        ]
+        self.logger.info(
+            f"Sentences to translate from {src} to {tgt}: {len(tgt_to_src_sentences)}/{len(to_translate)}"
+        )
+        sentences = tgt_to_src_sentences[src].tolist()
+        translations = translate(tgt2src, sentences)
+        pair = [
+            (s, t) for s, t in zip(translations, tgt_to_src_sentences[src].tolist())
+        ]
+        valid_sentences.loc[tgt_to_src_sentences.index, [src, tgt]] = pair
+
+        return (valid_sentences[[src, tgt]],)

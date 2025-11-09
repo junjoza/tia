@@ -4,6 +4,22 @@ from typing import Any, Dict, Iterable, Optional, Tuple
 
 import pandas as pd
 from pandas import DataFrame
+from tqdm import tqdm
+from transformers import TranslationPipeline
+
+
+def translate(
+    translator: TranslationPipeline, sentences: list[str], batch_size: int = 16
+) -> list[str]:
+    translations = []
+    for i in tqdm(
+        range(0, len(sentences), batch_size),
+        desc=f"Translating {len(sentences)} sentences",
+    ):
+        batch = sentences[i : i + batch_size]
+        translated = translator(batch, batch_size=batch_size)
+        translations.extend(t["translation_text"] for t in translated)
+    return translations
 
 
 def normalize_doc(doc: str, indent=2) -> str:

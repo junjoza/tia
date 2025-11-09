@@ -10,7 +10,7 @@ from rapidfuzz import fuzz
 from tqdm import tqdm
 from transformers import pipeline
 
-from tia.evaluators import LanguageValidator
+from tia.evaluators import CometQE, LanguageValidator
 from tia.languages import Langauge, get_langauge
 from tia.pipes.core import Pipeline, step
 from tia.utils import analyze_class, pair_frequency_analysis, translate
@@ -182,14 +182,14 @@ class Title(Pipeline):
             ),
         )
 
-        # self.set_files(
-        #     "transl_missing_tgt",
-        #     input_files=(
-        #         f"{self.prefix}-1.0-merge_data.csv",
-        #         f"{self.prefix}-metadata.csv",
-        #     ),
-        #     output_files=(f"{self.prefix}-3.0-transl-miss-{self.tgt_lang.name}.csv",),
-        # )
+        self.update_step_args(
+            "title_eval",
+            f"{self.prefix}-{self.src_lang.name}_to_{self.tgt_lang.name}.csv",
+        )
+        self.set_files(
+            "title_eval",
+            output_files=(f"{self.prefix}-title_eval.csv",),
+        )
 
     @step(index=1)
     def merge_src_tgt_files(
@@ -579,28 +579,6 @@ class Title(Pipeline):
         )
         self.logger.debug("Translator ready.")
 
-        def transl(row: DataFrame) -> Tuple[str, str]:
-            action = row["action"]
-            translation = row["translation"]
-            direction = row["direction"]
-            src_col = row[src]
-            tgt_col = row[tgt]
-
-            if action == "use_as_is" and translation in [
-                "en_to_ese",
-                "other_to_es",
-                "en_to_other",
-            ]:
-                return src_col, tgt_col
-
-            if direction == "en_to_es":
-                translation = src2tgt(src_col, batch_size=1)
-                return src_col, translation
-
-            if direction == "es_to_en":
-                translation = tgt2src(src_col, batch_size=1)
-                return translation, src_col
-
         # Drop unuseful sentences
         md_df = md_df[(md_df["action"] != "drop") & (md_df["direction"] != "drop")]
         # Get usefull sentences
@@ -654,4 +632,21 @@ class Title(Pipeline):
         ]
         valid_sentences.loc[tgt_to_src_sentences.index, [src, tgt]] = pair
 
+        del src2tgt, tgt2src
         return (valid_sentences[[src, tgt]],)
+
+    @step(
+        index=9,
+    )
+    def title_eval(self, file: str) -> Tuple[pd.DataFrame]:
+        evaluator = CometQE(
+            csv_file=file,
+            src=self.src_lang.name,
+            mt=self.tgt_lang.name,
+        )
+
+        df = evaluator()
+
+        evaluator.show_stats()
+
+        return (df.set_index(self.index),)

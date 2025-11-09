@@ -218,9 +218,9 @@ class CometQE:
             "QUALITY DISTRIBUTION:",
         ]
 
-        for quality, stats in self.results["quality_distribution"].items():
+        for (quality, stats), (min_range, max_range) in zip(self.results["quality_distribution"].items(), self.quality_tiers.values()):
             stats_lines.append(
-                f"  {quality.capitalize():<10}: {stats['count']:>4} translations "
+                f"{quality.capitalize():<10} ({max_range:.2f} - {min_range:.2f}): {stats['count']:>4} translations "
                 f"({stats['percentage']:5.1f}%)"
             )
 

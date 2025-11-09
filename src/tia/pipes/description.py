@@ -98,7 +98,7 @@ class Description(Pipeline):
         """
         # Setup pipeline
         self.set_files(
-            1,
+            "merge_src_tgt_files",
             input_files=(
                 str(self.src_file),
                 str(self.tgt_file),
@@ -122,7 +122,7 @@ class Description(Pipeline):
         )
 
         self.set_files(
-            4,
+            "aligned_vs_not_aligned",
             output_files=(
                 f"{self.prefix}-4.0-aligned.csv",
                 f"{self.prefix}-4.1-not-aligned.csv",

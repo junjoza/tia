@@ -434,6 +434,21 @@ class Title(Pipeline):
 
     @step(index=5)
     def detect_quotes(self, df: DataFrame, md_df: DataFrame) -> Tuple[DataFrame]:
+        """
+        Detect presence of quotation marks in target language titles.
+
+        Identifies titles containing various types of quotation marks (straight quotes,
+        smart quotes, etc.) which may indicate quoted content or special formatting
+        that could affect translation quality.
+
+        Args:
+            df: DataFrame with source and target language title columns
+            md_df: Metadata DataFrame to store results
+
+        Returns:
+            Tuple containing updated metadata DataFrame with 'has_quotation'
+            boolean column indicating presence of quotation marks in target titles
+        """
         df = df.set_index(self.index)
         md_df = md_df.set_index(self.index)
 
@@ -444,6 +459,27 @@ class Title(Pipeline):
 
     @step(index=6)
     def translation_action(self, md_df: DataFrame) -> Tuple[DataFrame]:
+        """
+        Determine action to take for each title pair (translate, use as-is, or drop).
+
+        Applies business logic to decide whether each bilingual title pair should be:
+        - Translated: Needs machine translation
+        - Used as-is: Already correct, no translation needed
+        - Dropped: Quality issues, should be excluded from dataset
+
+        Decision rules:
+        - Speaker name in title or duplicate → needs_translation
+        - Valid en_to_es/en_to_other/es_to_es → use_as_is (quotes ignored)
+        - Other translation types with quotes → drop
+        - Other translation types without quotes → needs_translation
+
+        Args:
+            md_df: Metadata DataFrame with language validation and quality checks
+
+        Returns:
+            Tuple containing updated metadata DataFrame with 'action' column
+            indicating recommended action for each title pair
+        """
         md_df = md_df.set_index(self.index)
 
         def decision(row) -> str:
@@ -495,6 +531,27 @@ class Title(Pipeline):
 
     @step(index=7)
     def get_translation_direction(self, md_df: DataFrame) -> Tuple[DataFrame]:
+        """
+        Determine the final translation direction using refined heuristics.
+
+        Analyzes translation patterns, language detection probabilities, and quality
+        indicators to determine the correct translation direction (en_to_es, es_to_en,
+        or drop). Uses sophisticated rules to handle edge cases:
+
+        - en_to_es/en_to_other/other_to_es (97.93%): Direct en→es translation
+        - en_to_en (0.77%): Validates quality, checks speaker contamination
+        - es_to_es (0.61%): Determines if actually English or Spanish source
+        - other_to_other: Drops low-confidence cases, keeps high-confidence as en→es
+        - other_to_en (0.08%): Drops if low source confidence
+        - es_to_other/es_to_en (0.06%): Reverses to es→en
+
+        Args:
+            md_df: Metadata DataFrame with translation type, action, and probabilities
+
+        Returns:
+            Tuple containing updated metadata DataFrame with 'direction' column
+            specifying final translation direction or 'drop' for low-quality pairs
+        """
         md_df = md_df.set_index(self.index)
         src = self.src_lang.name
         tgt = self.tgt_lang.name
@@ -554,6 +611,27 @@ class Title(Pipeline):
 
     @step(index=8)
     def translate(self, df: DataFrame, md_df: DataFrame) -> Tuple[DataFrame]:
+        """
+        Execute machine translation for title pairs requiring translation.
+
+        Filters the dataset based on previous quality checks and translation directions,
+        then performs bidirectional translation using NLLB-200 models:
+        - English → Spanish (eng_Latn → spa_Latn)
+        - Spanish → English (spa_Latn → eng_Latn)
+
+        The method:
+        1. Drops pairs marked as 'drop' in action or direction
+        2. Excludes pairs that can be used as-is
+        3. Translates remaining pairs according to their determined direction
+        4. Returns only source-target pairs without metadata columns
+
+        Args:
+            df: DataFrame with original bilingual title columns
+            md_df: Metadata DataFrame with action and direction columns
+
+        Returns:
+            Tuple containing DataFrame with translated title pairs (source, target columns only)
+        """
         md_df = md_df.set_index(self.index)
         df = df.set_index(self.index)
         src = self.src_lang.name
@@ -639,6 +717,26 @@ class Title(Pipeline):
         index=9,
     )
     def title_eval(self, file: str) -> Tuple[pd.DataFrame]:
+        """
+        Evaluate translation quality using COMET-QE metrics.
+
+        Applies the COMET-QE (Quality Estimation) model to score the quality of
+        translated title pairs without requiring reference translations. This
+        provides an automated quality assessment of the final bilingual dataset.
+
+        The evaluation:
+        - Loads the translated title pairs from the specified CSV file
+        - Runs COMET-QE scoring on source-target pairs
+        - Displays statistical summary of quality scores
+        - Returns the DataFrame with quality scores appended
+
+        Args:
+            file: Path to CSV file containing translated title pairs
+                  (from the translate step output)
+
+        Returns:
+            Tuple containing DataFrame with COMET-QE quality scores indexed by talk_id
+        """
         evaluator = CometQE(
             csv_file=file,
             src=self.src_lang.name,

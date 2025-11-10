@@ -6,42 +6,23 @@ from typing import Optional, Tuple
 
 import pandas as pd
 from pandas import DataFrame
-from rapidfuzz import fuzz
 from tqdm import tqdm
 from transformers import pipeline
 
 from tia.evaluators import CometQE, LanguageValidator
-from tia.languages import Langauge, get_langauge
 from tia.pipes.core import Pipeline, step
-from tia.utils import analyze_class, pair_frequency_analysis, translate
+from tia.utils import (
+    analyze_class,
+    decide_translation_action,
+    detect_speaker_in_title,
+    determine_translation_direction,
+    get_lang_from_file,
+    infer_translation_from,
+    pair_frequency_analysis,
+    translate,
+)
 
 tqdm.pandas()
-
-
-def get_lang_from_file(lang: Optional[str], file: Optional[Path] = None) -> Langauge:
-    """
-    Determine the language from either a language code or filename.
-
-    Args:
-        lang: Language code (e.g., 'en', 'es')
-        file: Path to file with language code in filename
-
-    Returns:
-        Language object with language metadata
-
-    Raises:
-        ValueError: If neither lang nor file is provided
-    """
-    if not lang and not file:
-        raise ValueError("Please provided at least one argument")
-
-    # Lang argument should be prefer
-    if lang:
-        return get_langauge(lang)
-
-    # If not try to use the file provided
-    lang = file.stem.split("_")[-1]
-    return get_langauge(lang)
 
 
 class Title(Pipeline):
@@ -272,25 +253,9 @@ class Title(Pipeline):
             .apply(pd.Series)
         )
 
-        def translated_from(row) -> str:
-            """Infer translation direction based on language predictions."""
-            s = (
-                src
-                if row[pred_src] == src
-                else tgt
-                if row[pred_src] == tgt
-                else "other"
-            )
-            t = (
-                tgt
-                if row[pred_tgt] == tgt
-                else src
-                if row[pred_tgt] == src
-                else "other"
-            )
-            return s + "_to_" + t
-
-        df["translation"] = df.apply(translated_from, axis=1)
+        df["translation"] = df.apply(
+            lambda row: infer_translation_from(row, src, tgt), axis=1
+        )
         analyze_class(df, "translation", log=self.logger.info)
 
         # Analysis
@@ -348,77 +313,14 @@ class Title(Pipeline):
         md = md.set_index(self.index)
         df = df.set_index(self.index)
 
-        def speaker_in_title(row, threshold=70):
-            """
-            Check if speaker name appears in title using fuzzy matching.
-
-            Strategy:
-            - Full name matching: precise for exact or near-exact names
-            - Average word-by-word matching: captures partial but balanced matches
-            - Uses best score between both approaches
-
-            Args:
-                row: DataFrame row with 'speaker' and title columns
-                threshold: Minimum fuzzy match score (0-100) to consider a match
-
-            Returns:
-                List of matched columns with scores, or None if no matches
-            """
-            speaker_raw = str(row["speaker"]).strip()
-            if not speaker_raw or speaker_raw.lower() == "nan":
-                return None
-
-            # Normalize name
-            speaker_clean = speaker_raw.lower()
-            speaker_words = [w for w in speaker_clean.split() if len(w) > 2]
-
-            if not speaker_words:
-                return None
-
-            matched_cols = []
-
-            # Wrap the column loop with tqdm
-            for col in tqdm(
-                [self.src_lang.name, self.tgt_lang.name], desc="Columns", leave=False
-            ):
-                title = str(row[col]).lower().strip()
-                if not title or title == "nan":
-                    continue
-
-                # --- Approach 1: Full name ---
-                full_name_score = fuzz.partial_ratio(speaker_clean, title)
-                best_score = full_name_score
-                match_method = "full"
-
-                # --- Approach 2: Word-by-word average ---
-                word_scores = []
-                # tqdm for words
-                for i, word in enumerate(
-                    tqdm(speaker_words, desc="Words", leave=False)
-                ):
-                    score = fuzz.partial_ratio(word, title)
-
-                    # Slight boost for last name (often most distinctive)
-                    if i == len(speaker_words) - 1:
-                        score = min(100, score)
-
-                    word_scores.append(score)
-
-                if word_scores:
-                    avg_score = sum(word_scores) / len(word_scores)
-                    if avg_score > best_score:
-                        best_score = avg_score
-                        match_method = f"avg:{','.join(speaker_words)}"
-
-                # Record if above threshold
-                if best_score >= threshold:
-                    matched_cols.append(f"{col}:{best_score:.2f}:{match_method}")
-
-            return matched_cols if matched_cols else None
-
         # Apply speaker detection
         self.logger.info("Detecting speaker names in titles...")
-        md["speaker_in_title"] = df.progress_apply(speaker_in_title, axis=1)
+        md["speaker_in_title"] = df.progress_apply(
+            lambda row: detect_speaker_in_title(
+                row, self.src_lang.name, self.tgt_lang.name
+            ),
+            axis=1,
+        )
 
         # Create boolean column for easy filtering
         md["has_speaker_in_title"] = md["speaker_in_title"].notna()
@@ -469,7 +371,7 @@ class Title(Pipeline):
 
         Decision rules:
         - Speaker name in title or duplicate → needs_translation
-        - Valid en_to_es/en_to_other/es_to_es → use_as_is (quotes ignored)
+        - Valid <src>_to_<tgt>/<src>_to_other/<src>_to_<tgt> → use_as_is (quotes ignored)
         - Other translation types with quotes → drop
         - Other translation types without quotes → needs_translation
 
@@ -481,51 +383,12 @@ class Title(Pipeline):
             indicating recommended action for each title pair
         """
         md_df = md_df.set_index(self.index)
+        src = self.src_lang.name
+        tgt = self.tgt_lang.name
 
-        def decision(row) -> str:
-            """
-            Decide whether a pair of sentences should be translated, used as-is, or dropped.
-
-            Rules:
-            - If the title has the speaker or is duplicated → "needs_translation"
-            - If translation == "en_to_es" → "use_as_is" (quotes ignored)
-            - For all other translations:
-                - If has quotes → "drop"
-                - Else → "needs_translation"
-            """
-            t = str(row.get("translation", "")).strip().lower()
-            dup = row.get("duplicate_title", False)
-            speaker = row.get("has_speaker_in_title", False)
-            quotes = row.get("has_quotation", False)
-
-            # Universal condition: speaker or duplicate → always needs translation
-            if speaker or (dup and not quotes):
-                return "needs_translation"
-
-            # Handle by translation type
-            match t:
-                case "en_to_es" | "en_to_other" | "es_to_es":
-                    # Valid direct translation, quotes ignored
-                    return "use_as_is"
-
-                case (
-                    "en_to_en"
-                    | "es_to_en"
-                    | "es_to_other"
-                    | "other_to_es"
-                    | "other_to_en"
-                    | "other_to_other"
-                ):
-                    # For these, quotes are suspicious → drop
-                    if quotes:
-                        return "drop"
-                    return "needs_translation"
-
-                case _:
-                    # Unknown translation type → safest option
-                    return "needs_translation"
-
-        md_df["action"] = md_df.progress_apply(decision, axis=1)
+        md_df["action"] = md_df.progress_apply(
+            lambda row: decide_translation_action(row, src, tgt), axis=1
+            )
         analyze_class(md_df, "action", self.logger.info)
         return (md_df,)
 
@@ -535,15 +398,15 @@ class Title(Pipeline):
         Determine the final translation direction using refined heuristics.
 
         Analyzes translation patterns, language detection probabilities, and quality
-        indicators to determine the correct translation direction (en_to_es, es_to_en,
+        indicators to determine the correct translation direction (<src>_to_<tgt>, <src>_to_<tgt>,
         or drop). Uses sophisticated rules to handle edge cases:
 
-        - en_to_es/en_to_other/other_to_es (97.93%): Direct en→es translation
-        - en_to_en (0.77%): Validates quality, checks speaker contamination
-        - es_to_es (0.61%): Determines if actually English or Spanish source
+        - <src>_to_<tgt>/<src>_to_other/other_to_<tgt> (97.93%): Direct en→es translation
+        - <src>_to_<src> (0.77%): Validates quality, checks speaker contamination
+        - <tgt>_to_<tgt> (0.61%): Determines if actually English or Spanish source
         - other_to_other: Drops low-confidence cases, keeps high-confidence as en→es
-        - other_to_en (0.08%): Drops if low source confidence
-        - es_to_other/es_to_en (0.06%): Reverses to es→en
+        - other_to_<src> (0.08%): Drops if low source confidence
+        - <tgt>_to_other/<tgt>_to_<src> (0.06%): Reverses to es→en
 
         Args:
             md_df: Metadata DataFrame with translation type, action, and probabilities
@@ -556,56 +419,10 @@ class Title(Pipeline):
         src = self.src_lang.name
         tgt = self.tgt_lang.name
 
-        def direction(row) -> str:
-            t = str(row["translation"]).strip().lower()
-            speaker = row.get("has_speaker_in_title", False)
-            action = row["action"]
-            src_prob = row["prob_" + src]
-            tgt_prob = row["prob_" + tgt]
-
-            if action == "drop":
-                return "drop"
-
-            match t:
-                case (
-                    "en_to_es" | "en_to_other" | "other_to_es"
-                ):  # 97.93% will fall here
-                    return "en_to_es"
-                case "en_to_en":  # 0.77%
-                    # English seems to be OK and there is no contamination of the speaker
-                    if src_prob > 85.0 and tgt_prob > 85.0 and not speaker:
-                        return "en_to_es"
-                    # Speaker contamination, better to drop
-                    if src_prob > 85.0 and tgt_prob > 85.0 and speaker:
-                        return "drop"
-                    # Src is good but tgt not let's drop. Might be bad quality src.
-                    if src_prob > 85.0 and tgt_prob < 50.0:
-                        return "drop"
-                    # src doesn't look godd
-                    if src_prob < 50:
-                        return "drop"
-                    return "en_to_es"
-                case "es_to_es":  # 0.61%
-                    if src_prob < 85.0:  # Not sure about es, probably it is English
-                        return "en_to_es"
-                    return "es_to_en"
-                case "other_to_other":
-                    if (
-                        src_prob + tgt_prob < 75.0
-                    ):  # Model is not sure about the other languages
-                        # better to drop, are not good quality strings.
-                        return "drop"
-                    return "en_to_es"
-                case "other_to_en":  # 0.08%
-                    # Model is not sure if it is indeed other language, so text might not be worth
-                    # to translate
-                    if src_prob < 50.0 and tgt_prob > 85.0:
-                        return "drop"
-                    return "en_to_es"
-                case "es_to_other" | "es_to_en":  # 0.06%
-                    return "es_to_en"
-
-        md_df["direction"] = md_df.apply(direction, axis=1)
+        md_df["direction"] = md_df.apply(
+            lambda row: determine_translation_direction(row, src, tgt), axis=1
+        )
+        print(f"the are none? {md_df['direction'].isna().any()}")
         analyze_class(md_df, "direction", self.logger.info)
         return (md_df,)
 
@@ -672,7 +489,7 @@ class Title(Pipeline):
                 (valid_sentences["action"] == "use_as_is")
                 & (
                     ~valid_sentences["translation"].isin(
-                        ["en_to_es", "other_to_es", "en_to_other"]
+                        [f"{src}_to_{tgt}", f"other_to_{tgt}", f"{src}_to_other"]
                     )
                 )
             )

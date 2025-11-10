@@ -5,36 +5,10 @@ from typing import Optional, Tuple
 import pandas as pd
 import spacy
 
-from tia.pipes.core import Pipeline, step
-from tia.languages import get_langauge, Langauge
-from tia.evaluators import LanguageValidator, CometQE
 from tia.cleaner import description_cleaner
-
-
-def get_lang_from_file(lang: Optional[str], file: Optional[Path] = None) -> Langauge:
-    """
-    Determine the language from either a language code or filename.
-
-    Args:
-        lang: Language code (e.g., 'en', 'es')
-        file: Path to file with language code in filename
-
-    Returns:
-        Language object with language metadata
-
-    Raises:
-        ValueError: If neither lang nor file is provided
-    """
-    if not lang and not file:
-        raise ValueError("Please provided at least one argument")
-
-    # Lang argument should be prefer
-    if lang:
-        return get_langauge(lang)
-
-    # If not try to use the file provided
-    lang = file.stem.split("_")[-1]
-    return get_langauge(lang)
+from tia.evaluators import CometQE, LanguageValidator
+from tia.pipes.core import Pipeline, step
+from tia.utils import get_lang_from_file
 
 
 class Description(Pipeline):

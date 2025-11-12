@@ -65,7 +65,7 @@ def main() -> None:
     parser.add_argument(
         "-p",
         "--pipes",
-        choices=["title", "desc", "all"],
+        choices=["title", "desc", "talk", "all"],
         default="all",
         help="Select which pipeline(s) to run",
     )

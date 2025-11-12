@@ -1,4 +1,5 @@
 import itertools
+import re
 import textwrap
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional, Tuple
@@ -6,6 +7,7 @@ from typing import Any, Dict, Iterable, Optional, Tuple
 import pandas as pd
 from pandas import DataFrame
 from rapidfuzz import fuzz
+from sentence_transformers import SentenceTransformer, util
 from tqdm import tqdm
 from transformers import TranslationPipeline
 
@@ -214,7 +216,11 @@ def determine_translation_direction(row: pd.Series, src: str, tgt: str) -> str:
     if action == "drop":
         return "drop"
 
-    if t in (f"{src}_to_{tgt}", f"{src}_to_other", f"other_to_{tgt}"):  # 97.93% will fall here
+    if t in (
+        f"{src}_to_{tgt}",
+        f"{src}_to_other",
+        f"other_to_{tgt}",
+    ):  # 97.93% will fall here
         return f"{src}_to_{tgt}"
     elif t == f"{src}_to_{src}":  # 0.77%
         # English seems to be OK and there is no contamination of the speaker
@@ -235,9 +241,7 @@ def determine_translation_direction(row: pd.Series, src: str, tgt: str) -> str:
             return f"{src}_to_{tgt}"
         return f"{tgt}_to_{src}"
     elif t == "other_to_other":
-        if (
-            src_prob + tgt_prob < 75.0
-        ):  # Model is not sure about the other languages
+        if src_prob + tgt_prob < 75.0:  # Model is not sure about the other languages
             # better to drop, are not good quality strings.
             return "drop"
         return f"{src}_to_{tgt}"
@@ -375,3 +379,55 @@ def pair_frequency_analysis(
         )
 
     return full_counts, metrics
+
+
+def align_anaylis(md_df: DataFrame, src: str, tgt: str) -> None:
+    avg_src = md_df[f"num_sentences_{src}"].mean()
+    avg_tgt = md_df[f"num_sentences_{tgt}"].mean()
+    avg_ratio = md_df["match_ratio"].mean()
+    avg_diff = md_df["sentence_diff"].mean()
+    perfect_matches = (md_df["sentence_diff"] == 0).sum()
+    total = len(md_df)
+
+    print("\n📊 Global Summary:")
+    print(f"   • Total talks processed: {total}")
+    print(f"   • Avg. English sentences: {avg_src:.2f}")
+    print(f"   • Avg. Spanish sentences: {avg_tgt:.2f}")
+    print(f"   • Avg. sentence difference: {avg_diff:.2f}")
+    print(f"   • Avg. match ratio: {avg_ratio:.3f}")
+    print(f"   • Perfectly aligned talks: {perfect_matches}/{total}")
+    all_sentences = md_df[
+        md_df[f"num_sentences_{src}"] == md_df[f"num_sentences_{tgt}"]
+    ]
+    all_sentences = all_sentences[f"num_sentences_{src}"].sum()
+    print(f"   • Total sentences aligned: {all_sentences}/{md_df['num_paired'].sum()}")
+
+    worst = md_df.sort_values("match_ratio").head(5)
+    print("\n⚠️  Bottom 5 talks by match_ratio:")
+    print(worst[["num_sentences_en", "num_sentences_es", "match_ratio", "topics"]])
+
+
+def align_semantic(
+    model: SentenceTransformer,
+    src_sentences: list[str],
+    tgt_sentences: list[str],
+    threshold=0.65,
+) -> list[tuple[str, str, float]]:
+    emb_src = model.encode(src_sentences, convert_to_tensor=True)
+    emb_tgt = model.encode(tgt_sentences, convert_to_tensor=True)
+
+    sim_matrix = util.cos_sim(emb_src, emb_tgt)
+    pairs = []
+    used_tgt = set()
+
+    for i, sim_row in enumerate(sim_matrix):
+        j = int(sim_row.argmax())
+        if j not in used_tgt and sim_row[j] >= threshold:
+            pairs.append((src_sentences[i], tgt_sentences[j], float(sim_row[j])))
+            used_tgt.add(j)
+    return pairs
+
+
+def add_missing_periods(text: str) -> str:
+    # Insert '.' when lowercase → uppercase transition without punctuation
+    return re.sub(r"(?<=[a-záéíóúñ])\s+(?=[A-ZÁÉÍÓÚÑ])", ". ", text)

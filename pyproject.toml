@@ -13,6 +13,7 @@ dependencies = [
     "matplotlib>=3.10.7",
     "pandas>=2.3.3",
     "rapidfuzz>=3.14.1",
+    "sentence-transformers>=5.1.2",
     "spacy>=3.8.7",
     "torch>=2.9.0",
     "torchmetrics>=0.10.3",

@@ -8,6 +8,7 @@ from tia.pipes.core import Pipeline
 
 from .description import Description
 from .title import Title
+from .talk import Talk
 
 
 class PipelineController:
@@ -50,7 +51,17 @@ class PipelineController:
             src_lang=src_lang,
             tgt_lang=tgt_lang,
         )
-        self.pipes: list[Pipeline] = [self.title, self.desc]
+        self.talk = Talk(
+            "talk",
+            out_dir=log_dir,
+            src_file=src_csv,
+            tgt_file=tgt_csv,
+            column='transcript',
+            index='talk_id',
+            src_lang=src_lang,
+            tgt_lang=tgt_lang,
+        )
+        self.pipes: list[Pipeline] = [self.title, self.desc, self.talk]
 
     def __iter__(self):
         return iter(self.pipes)
@@ -69,7 +80,7 @@ class PipelineController:
                 if target not in ["all", pipe.name]:
                     continue
                 self.logger.info("="*80)
-                self.logger.info(f"Running pipe: '{pipe.name}'")
+                self.logger.info(f"Running pipe: '{pipe.name.upper()}'")
                 self.logger.info("="*80)
                 pipe.setup()
                 pipe.save_all_steps()

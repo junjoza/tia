@@ -174,7 +174,7 @@ class Title(Pipeline):
 
     @step(index=1)
     def merge_src_tgt_files(
-        self, src_df: DataFrame, tgt_df=pd.DataFrame
+        self, src_df: DataFrame, tgt_df=DataFrame
     ) -> Tuple[DataFrame]:
         """
         Merge source and target language DataFrames on the index column.

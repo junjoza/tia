@@ -279,7 +279,7 @@ class Pipeline:
             # Create output directory if it doesn't exists
             if len(output_files) != len(results):
                 raise ValueError(
-                    f"Output files missmatch. Expected N outputs {len(output_files)} but got {len(results)}"
+                    f"Output files missmatch. Expected {len(output_files)} outputs but got {len(results)}"
                 )
             for file, df in zip(output_files, results):
                 output_path = Path(file).parent

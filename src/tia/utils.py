@@ -413,8 +413,8 @@ def align_semantic(
     tgt_sentences: list[str],
     threshold=0.65,
 ) -> list[tuple[str, str, float]]:
-    emb_src = model.encode(src_sentences, convert_to_tensor=True)
-    emb_tgt = model.encode(tgt_sentences, convert_to_tensor=True)
+    emb_src = model.encode(src_sentences, convert_to_tensor=True, show_progress_bar=False)
+    emb_tgt = model.encode(tgt_sentences, convert_to_tensor=True, show_progress_bar=False)
 
     sim_matrix = util.cos_sim(emb_src, emb_tgt)
     pairs = []
@@ -426,6 +426,246 @@ def align_semantic(
             pairs.append((src_sentences[i], tgt_sentences[j], float(sim_row[j])))
             used_tgt.add(j)
     return pairs
+
+
+def align_semantic_segmenets(
+    model: SentenceTransformer,
+    src_sentences: list[str],
+    tgt_sentences: list[str],
+    drop_threshold=0.1,
+) -> list[tuple[str, str]]:
+    emb_src = model.encode(src_sentences, convert_to_tensor=True)
+    emb_tgt = model.encode(tgt_sentences, convert_to_tensor=True)
+
+    sim_matrix = util.cos_sim(emb_src, emb_tgt)
+    pairs = []
+
+    src_index, tgt_index = 0, 0
+
+    while src_index < len(src_sentences) and tgt_index < len(tgt_sentences):
+        base_sim = sim_matrix[src_index, tgt_index].item()
+        merge_text = tgt_sentences[tgt_index]
+        next_tgt_index = tgt_index + 1
+
+        while next_tgt_index < len(tgt_sentences):
+            merged_candidate = " ".join(tgt_sentences[tgt_index : next_tgt_index + 1])
+            merged_emb = model.encode([merged_candidate], convert_to_tensor=True)
+            merged_sim = util.cos_sim(
+                src_sentences[src_index].unsqueeze(0), merged_emb
+            ).item()
+
+            if merged_emb + drop_threshold < base_sim:
+                break
+
+            merge_text = merged_candidate
+            base_sim = merged_sim
+            next_tgt_index += 1
+
+        pairs.append((src_sentences[src_index], merge_text, base_sim))
+        src_index += 1
+        tgt_index = next_tgt_index
+    return pairs
+
+
+def align_semantic_segments_mutual_merge(
+    model: SentenceTransformer,
+    src_sentences: list[str],
+    tgt_sentences: list[str],
+    drop_threshold: float = 0.1,
+    max_merge: int = 2,
+    verbose: bool = True,
+) -> tuple[list[tuple[str, str, float]], list[dict]]:
+    """
+    Align semantic segments using sentence embeddings with mutual (two-way) merging.
+    Supports both 1→N and N→1 merges when adjacent sentences increase similarity.
+    Logs merge events for analysis.
+    """
+
+    emb_src = model.encode(src_sentences, convert_to_tensor=True)
+    emb_tgt = model.encode(tgt_sentences, convert_to_tensor=True)
+    sim_matrix = util.cos_sim(emb_src, emb_tgt)
+
+    pairs = []
+    src_index, tgt_index = 0, 0
+    num_src, num_tgt = len(src_sentences), len(tgt_sentences)
+
+    logs = []  # collect merge logs
+
+    pbar = tqdm(total=min(num_src, num_tgt), desc="Aligning", disable=not verbose)
+
+    while src_index < num_src and tgt_index < num_tgt:
+        base_sim = sim_matrix[src_index, tgt_index].item()
+        merge_src_text = src_sentences[src_index]
+        merge_tgt_text = tgt_sentences[tgt_index]
+        best_sim = base_sim
+
+        best_src_end = src_index
+        best_tgt_end = tgt_index
+
+        # -------- 1 → N: merge multiple target sentences --------
+        for k in range(1, max_merge + 1):
+            if tgt_index + k >= num_tgt:
+                break
+            merged_candidate = " ".join(tgt_sentences[tgt_index : tgt_index + k + 1])
+            merged_emb = model.encode([merged_candidate], convert_to_tensor=True)
+            merged_sim = util.cos_sim(
+                emb_src[src_index].unsqueeze(0), merged_emb
+            ).item()
+            if merged_sim + drop_threshold < best_sim:
+                break
+            best_sim = merged_sim
+            merge_tgt_text = merged_candidate
+            best_tgt_end = tgt_index + k
+
+        # -------- N → 1: merge multiple source sentences --------
+        for k in range(1, max_merge + 1):
+            if src_index + k >= num_src:
+                break
+            merged_candidate = " ".join(src_sentences[src_index : src_index + k + 1])
+            merged_emb = model.encode([merged_candidate], convert_to_tensor=True)
+            merged_sim = util.cos_sim(
+                merged_emb, emb_tgt[tgt_index].unsqueeze(0)
+            ).item()
+            if merged_sim + drop_threshold < best_sim:
+                break
+            best_sim = merged_sim
+            merge_src_text = merged_candidate
+            best_src_end = src_index + k
+
+        # record merged pair
+        pairs.append((merge_src_text, merge_tgt_text, best_sim))
+
+        # record merge event
+        src_span = best_src_end - src_index + 1
+        tgt_span = best_tgt_end - tgt_index + 1
+        if verbose and (src_span > 1 or tgt_span > 1):
+            logs.append(
+                {
+                    "src_indices": (src_index, best_src_end),
+                    "tgt_indices": (tgt_index, best_tgt_end),
+                    "src_span": src_span,
+                    "tgt_span": tgt_span,
+                    "type": f"{src_span}→{tgt_span}",
+                    "similarity": round(best_sim, 4),
+                }
+            )
+
+        src_index = best_src_end + 1
+        tgt_index = best_tgt_end + 1
+        pbar.update(1)
+
+    pbar.close()
+
+    return pairs, logs
+
+def align_semantic_segments_adaptive(
+    model: SentenceTransformer,
+    src_sentences: list[str],
+    tgt_sentences: list[str],
+    good_enough_threshold: float = 0.80,
+    drop_threshold: float = 0.05,
+    max_merge: int = 3,
+    verbose: bool = True,
+):
+    """
+    Adaptive semantic alignment:
+    1. If base similarity >= good_enough_threshold → accept.
+    2. Else, try merging target (1→N).
+    3. Else, try merging source (N→1).
+    4. Else, discard pair.
+    """
+
+    emb_src = model.encode(src_sentences, convert_to_tensor=True, show_progress_bar=False)
+    emb_tgt = model.encode(tgt_sentences, convert_to_tensor=True, show_progress_bar=False)
+    sim_matrix = util.cos_sim(emb_src, emb_tgt)
+
+    pairs, logs = [], []
+    src_index, tgt_index = 0, 0
+    num_src, num_tgt = len(src_sentences), len(tgt_sentences)
+
+    pbar = tqdm(total=min(num_src, num_tgt), desc="Adaptive Aligning", disable=not verbose, position=1)
+
+    while src_index < num_src and tgt_index < num_tgt:
+        base_sim = sim_matrix[src_index, tgt_index].item()
+        merge_src_text = src_sentences[src_index]
+        merge_tgt_text = tgt_sentences[tgt_index]
+        best_sim = base_sim
+        best_src_end = src_index
+        best_tgt_end = tgt_index
+        merge_type = "1→1"
+
+        # Step 1: check if base similarity is already good
+        if base_sim >= good_enough_threshold:
+            pass  # nothing to merge
+
+        else:
+            # improved = False
+
+            # Step 2: try merging multiple target sentences (1→N)
+            for k in range(1, max_merge + 1):
+                if tgt_index + k >= num_tgt:
+                    break
+                merged_candidate = " ".join(tgt_sentences[tgt_index : tgt_index + k + 1])
+                merged_emb = model.encode([merged_candidate], convert_to_tensor=True, show_progress_bar=False)
+                merged_sim = util.cos_sim(emb_src[src_index].unsqueeze(0), merged_emb).item()
+                if merged_sim + drop_threshold < best_sim:
+                    break
+                if merged_sim > best_sim:
+                    best_sim = merged_sim
+                    merge_tgt_text = merged_candidate
+                    best_tgt_end = tgt_index + k
+                    merge_type = f"1→{k+1}"
+                # if merged_sim >= good_enough_threshold:
+                #     improved = True
+                #     break
+
+            # Step 3: if still not good enough, try merging source sentences (N→1)
+            # if not improved and best_sim < good_enough_threshold:
+            for k in range(1, max_merge + 1):
+                if src_index + k >= num_src:
+                    break
+                merged_candidate = " ".join(src_sentences[src_index : src_index + k + 1])
+                merged_emb = model.encode([merged_candidate], convert_to_tensor=True, show_progress_bar=False)
+                merged_sim = util.cos_sim(merged_emb, emb_tgt[tgt_index].unsqueeze(0)).item()
+                if merged_sim + drop_threshold < best_sim:
+                    break
+                if merged_sim > best_sim:
+                    best_sim = merged_sim
+                    merge_src_text = merged_candidate
+                    best_src_end = src_index + k
+                    merge_type = f"{k+1}→1"
+                    # if merged_sim >= good_enough_threshold:
+                    #     improved = True
+                    #     break
+
+            # Step 4: if still below threshold, skip this pair
+            if best_sim < good_enough_threshold:
+                logs.append({
+                    "type": "discarded",
+                    "src_index": src_index,
+                    "tgt_index": tgt_index,
+                    "similarity": round(best_sim, 4)
+                })
+                src_index += 1
+                tgt_index += 1
+                pbar.update(1)
+                continue
+
+        # Add accepted pair
+        pairs.append((merge_src_text, merge_tgt_text, best_sim))
+        logs.append({
+            "type": merge_type,
+            "src_span": (src_index, best_src_end),
+            "tgt_span": (tgt_index, best_tgt_end),
+            "similarity": round(best_sim, 4),
+        })
+        src_index = best_src_end + 1
+        tgt_index = best_tgt_end + 1
+        pbar.update(1)
+
+    pbar.close()
+
+    return pairs, logs
 
 
 def add_missing_periods(text: str) -> str:

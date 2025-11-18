@@ -1,5 +1,4 @@
 import logging
-from tqdm import tqdm
 import re
 from pathlib import Path
 from typing import Optional, Tuple
@@ -8,10 +7,11 @@ import pandas as pd
 import spacy
 from pandas import DataFrame
 from sentence_transformers import SentenceTransformer
+from tqdm import tqdm
 
-from tia.evaluators import LanguageValidator
+from tia.evaluators import LanguageValidator, CometQE
 from tia.pipes.core import Pipeline, step
-from tia.utils import get_lang_from_file, align_anaylis, align_semantic, add_missing_periods
+from tia.utils import align_anaylis, align_semantic, get_lang_from_file, align_semantic_segments_mutual_merge,align_semantic_segments_adaptive
 
 
 class Talk(Pipeline):
@@ -44,10 +44,9 @@ class Talk(Pipeline):
         # DataFrame specifics
         self.column = column
         self.index = index
-        #Spacy
+        # Spacy
         self.spacy_tgt = spacy.load(self.tgt_lang.spacy)
         self.spacy_src = spacy.load(self.src_lang.spacy)
-
 
     def setup(self):
         """
@@ -68,12 +67,21 @@ class Talk(Pipeline):
         self.set_files(
             "clean_text",
             input_files=(f"{self.prefix}-1.0-merge_data.csv",),
-            output_files=(f"{self.prefix}-2.0-cleanup.csv",),
+            output_files=(
+                f"{self.prefix}-2.0-cleanup.csv",
+                f"{self.prefix}-2.0-{self.src_lang.fullname}-cleanup.csv",
+                f"{self.prefix}-2.1-{self.tgt_lang.fullname}-cleanup.csv",
+                f"{self.prefix}-2.1-topics.csv",
+            ),
         )
 
         self.set_files(
             "align_ted_simple",
-            input_files=(f"{self.prefix}-2.0-cleanup.csv",),
+            input_files=(
+                f"{self.prefix}-2.0-{self.src_lang.fullname}-cleanup.csv",
+                f"{self.prefix}-2.1-{self.tgt_lang.fullname}-cleanup.csv",
+                f"{self.prefix}-2.1-topics.csv",
+            ),
             output_files=(
                 f"{self.prefix}-3.0-align_simple.csv",
                 f"{self.prefix}-3.1-metadata.csv",
@@ -82,7 +90,11 @@ class Talk(Pipeline):
 
         self.set_files(
             "align_ted_semantic",
-            input_files=(f"{self.prefix}-2.0-cleanup.csv",),
+            input_files=(
+                f"{self.prefix}-2.0-{self.src_lang.fullname}-cleanup.csv",
+                f"{self.prefix}-2.1-{self.tgt_lang.fullname}-cleanup.csv",
+                f"{self.prefix}-2.1-topics.csv",
+            ),
             output_files=(
                 f"{self.prefix}-4.0-align_simple.csv",
                 f"{self.prefix}-4.1-metadata.csv",
@@ -90,12 +102,48 @@ class Talk(Pipeline):
         )
 
         self.set_files(
-            "align_ted_simple_condt_punct",
-            input_files=(f"{self.prefix}-2.0-cleanup.csv",),
+            "align_merge_segments",
+            input_files=(
+                f"{self.prefix}-2.0-{self.src_lang.fullname}-cleanup.csv",
+                f"{self.prefix}-2.1-{self.tgt_lang.fullname}-cleanup.csv",
+                f"{self.prefix}-2.1-topics.csv",
+            ),
             output_files=(
                 f"{self.prefix}-5.0-align_simple.csv",
                 f"{self.prefix}-5.1-metadata.csv",
             ),
+        )
+        self.set_files(
+            "align_multi_merge_segments",
+            input_files=(
+                f"{self.prefix}-2.0-{self.src_lang.fullname}-cleanup.csv",
+                f"{self.prefix}-2.1-{self.tgt_lang.fullname}-cleanup.csv",
+                f"{self.prefix}-2.1-topics.csv",
+            ),
+            output_files=(
+                f"{self.prefix}-6.0-align_simple.csv",
+                f"{self.prefix}-6.1-metadata.csv",
+            ),
+        )
+
+        self.set_files(
+            "align_multi_adaptive_merge_segments",
+            input_files=(
+                f"{self.prefix}-2.0-{self.src_lang.fullname}-cleanup.csv",
+                f"{self.prefix}-2.1-{self.tgt_lang.fullname}-cleanup.csv",
+                f"{self.prefix}-2.1-topics.csv",
+            ),
+            output_files=(
+                f"{self.prefix}-8.0-align_simple.csv",
+                f"{self.prefix}-8.1-metadata.csv",
+            ),
+        )
+
+        self.update_step_args("evaluate_align_ds", f"{self.prefix}-8.0-align_simple.csv")
+
+        self.set_files(
+            "evaluate_align_ds",
+            output_files=(f"{self.prefix}-8.3-eval-aligned-cometqe.csv",),
         )
 
 
@@ -119,7 +167,7 @@ class Talk(Pipeline):
         src_df = src_df.set_index(self.index)
 
         # Preprocess tgt language
-        tgt_df = tgt_df[[self.column, self.index, 'topics']]
+        tgt_df = tgt_df[[self.column, self.index, "topics"]]
         tgt_df = tgt_df.rename(
             columns={
                 self.column: tgt,
@@ -142,57 +190,82 @@ class Talk(Pipeline):
         tgt = self.tgt_lang.name
 
         # Remove parenthetical content (line "(Laughter)" or "(Applause)")
-        df[src] = df[src].apply(lambda text: re.sub("\([^)]*\)", '', text))
-        df[tgt] = df[tgt].apply(lambda text: re.sub("\([^)]*\)", '', text))
+        df[src] = df[src].apply(lambda text: re.sub("\([^)]*\)", "", text))
+        df[tgt] = df[tgt].apply(lambda text: re.sub("\([^)]*\)", "", text))
 
         # Remove emojis and pictographs
         emoji_pattern = re.compile(
-                "["
-                  "\U0001F600-\U0001F64F"  # emoticons
-                  "\U0001F300-\U0001F5FF"  # symbols & pictographs
-                  "\U0001F680-\U0001F6FF"  # transport & map symbols
-                  "\U0001F1E0-\U0001F1FF"  # flags
-                  "\U00002700-\U000027BF"  # dingbats
-                  "\U0001F900-\U0001F9FF"  # supplemental symbols
-                  "\U00002600-\U000026FF"  # misc symbols
-                  "\U00002B00-\U00002BFF"  # arrows and math symbols
-                  "]+",
-                flags=re.UNICODE
-                )
+            "["
+            "\U0001f600-\U0001f64f"  # emoticons
+            "\U0001f300-\U0001f5ff"  # symbols & pictographs
+            "\U0001f680-\U0001f6ff"  # transport & map symbols
+            "\U0001f1e0-\U0001f1ff"  # flags
+            "\U00002700-\U000027bf"  # dingbats
+            "\U0001f900-\U0001f9ff"  # supplemental symbols
+            "\U00002600-\U000026ff"  # misc symbols
+            "\U00002b00-\U00002bff"  # arrows and math symbols
+            "]+",
+            flags=re.UNICODE,
+        )
         df[src] = df[src].apply(lambda text: emoji_pattern.sub("", text))
         df[tgt] = df[tgt].apply(lambda text: emoji_pattern.sub("", text))
-        return (df,)
+
+        def explode_sentences(df: DataFrame, target: str, model) -> DataFrame:
+            all_pairs = []
+            for talk_id, row in tqdm(
+                df.iterrows(), total=len(df), desc=f"Exploding '{target}' Talks"
+            ):
+                text = row[target]
+                sentences = [s.text for s in model(text).sents]
+
+                for i in range(len(sentences)):
+                    all_pairs.append(
+                        {
+                            self.index: talk_id,
+                            "pair_id": i,
+                            target: sentences[i],
+                        }
+                    )
+            return DataFrame(all_pairs).set_index(self.index)
+
+        exploded_src_df = explode_sentences(df, src, self.spacy_src)
+        exploded_tgt_df = explode_sentences(df, tgt, self.spacy_tgt)
+        topcis_df = pd.DataFrame(df["topics"])
+        return (df, exploded_src_df, exploded_tgt_df, topcis_df)
 
     @step(index=3)
-    def align_ted_simple(self, df: DataFrame) -> tuple[DataFrame]:
-        df = df.set_index(self.index)
+    def align_ted_simple(
+        self, src_df: DataFrame, tgt_df: DataFrame, topics_df: DataFrame
+    ) -> tuple[DataFrame]:
+        topics_df = topics_df.set_index(self.index)
 
         src = self.src_lang.name
         tgt = self.tgt_lang.name
 
-        def explode_sentences(df: DataFrame) -> tuple[DataFrame, DataFrame]:
+        merged = pd.merge(src_df, tgt_df, on=[self.index, "pair_id"], how="outer")
+
+        def explode_sentences(merge_df: DataFrame) -> tuple[DataFrame, DataFrame]:
             all_pairs = []
             md = []
 
-            for talk_id, row in tqdm(df.iterrows(), total=len(df), desc='Aligning...'):
-                src_txt = row[src]
-                tgt_txt = row[tgt]
-                topics = row['topics']
+            for talk_id, group in tqdm(
+                merge_df.groupby(self.index), total=len(topics_df), desc="Aligning..."
+            ):
+                group_sorted = group.sort_values("pair_id").reset_index(drop=True)
+                topics = topics_df.loc[talk_id, "topics"]
 
-                src_sentences = [s.text for s in self.spacy_src(src_txt).sents]
-                tgt_sentences = [s.text for s in self.spacy_tgt(tgt_txt).sents]
-
-                num_src = len(src_sentences)
-                num_tgt = len(tgt_sentences)
+                num_src = group_sorted[src].notna().sum()
+                num_tgt = group_sorted[tgt].notna().sum()
                 min_len = min(num_src, num_tgt)
 
-                for i in range(min_len):
+                aligned_group = group_sorted.head(min_len)
+                for _, row in aligned_group.iterrows():
                     all_pairs.append(
                         {
                             self.index: talk_id,
-                            'pair_id': i,
-                            src: src_sentences[i],
-                            tgt: tgt_sentences[i],
+                            "pair_id": row["pair_id"],
+                            src: row[src],
+                            tgt: row[src],
                         }
                     )
 
@@ -206,48 +279,56 @@ class Talk(Pipeline):
                         "match_ratio": min_len / max(num_src, num_tgt)
                         if max(num_src, num_tgt)
                         else 0,
-                        'topics': topics,
+                        "topics": topics,
                     }
                 )
 
-            return DataFrame(all_pairs).set_index(self.index), DataFrame(
-                md
-            ).set_index(self.index)
+            return DataFrame(all_pairs).set_index(self.index), DataFrame(md).set_index(
+                self.index
+            )
 
-        df, md_df = explode_sentences(df)
+        df, md_df = explode_sentences(merged)
         align_anaylis(md_df, src, tgt)
         return (df, md_df)
 
     @step(index=4)
-    def align_ted_semantic(self, df: DataFrame) -> tuple[DataFrame, DataFrame]:
-        df = df.set_index(self.index)
+    def align_ted_semantic(
+        self, src_df: DataFrame, tgt_df: DataFrame, topics_df: DataFrame
+    ) -> tuple[DataFrame, DataFrame]:
+        topics_df = topics_df.set_index(self.index)
 
         src = self.src_lang.name
         tgt = self.tgt_lang.name
-        model = SentenceTransformer('sentence-transformers/LaBSE')
+        model = SentenceTransformer("sentence-transformers/LaBSE")
+        merged_df = pd.merge(src_df, tgt_df, on=[self.index, "pair_id"], how="outer")
 
-        def explode_sentences(df: DataFrame) -> tuple[DataFrame, DataFrame]:
+        def explode_sentences(merged_df: DataFrame) -> tuple[DataFrame, DataFrame]:
             all_pairs = []
             md = []
 
-            for talk_id, row in tqdm(df.iterrows(), total=len(df), desc='Aligning...'):
-                src_txt = row[src]
-                tgt_txt = row[tgt]
-                topics = row['topics']
+            for talk_id, group in tqdm(
+                merged_df.groupby(self.index), total=len(topics_df), desc="Aligning..."
+            ):
+            # for talk_id, group in merged_df.groupby(self.index):
+                group_sorted = group.sort_values("pair_id").reset_index(drop=True)
+                topics = topics_df.loc[talk_id, "topics"]
+                topics = topics_df.loc[talk_id, "topics"]
 
                 # Split sentences
-                src_sentences = [s.text for s in self.spacy_src(src_txt).sents]
-                tgt_sentences = [s.text for s in self.spacy_tgt(tgt_txt).sents]
+                src_sentences = group_sorted[src].dropna().tolist()
+                tgt_sentences = group_sorted[tgt].dropna().tolist()
 
                 pairs = align_semantic(model, src_sentences, tgt_sentences)
                 for i, (src_s, tgt_s, score) in enumerate(pairs):
-                    all_pairs.append({
-                        self.index: talk_id,
-                        'pair_id': f"{i:03d}",
-                        src: src_s,
-                        tgt: tgt_s,
-                        'similarity': score
-                        })
+                    all_pairs.append(
+                        {
+                            self.index: talk_id,
+                            "pair_id": f"{i:03d}",
+                            src: src_s,
+                            tgt: tgt_s,
+                            "similarity": score,
+                        }
+                    )
 
                 md.append(
                     {
@@ -255,86 +336,226 @@ class Talk(Pipeline):
                         f"num_sentences_{src}": len(src_sentences),
                         f"num_sentences_{tgt}": len(tgt_sentences),
                         "num_paired": len(pairs),
-                        "avg_similarity": sum(p[2] for p in pairs)/len(pairs) if pairs else 0,
-                        'topics': topics
+                        "avg_similarity": sum(p[2] for p in pairs) / len(pairs)
+                        if pairs
+                        else 0,
+                        "topics": topics,
                     }
                 )
 
-            return DataFrame(all_pairs).set_index(self.index), DataFrame(
-                md
-            ).set_index(self.index)
+            return DataFrame(all_pairs).set_index(self.index), DataFrame(md).set_index(
+                self.index
+            )
 
-        df, md_df = explode_sentences(df)
+        df, md_df = explode_sentences(merged_df)
         return (df, md_df)
 
     @step(index=5)
-    def align_ted_simple_condt_punct(self, df: DataFrame) -> tuple[DataFrame]:
-        df = df.set_index(self.index)
+    def align_merge_segments(
+        self, src_df: DataFrame, tgt_df: DataFrame, topics_df: DataFrame
+    ) -> tuple[DataFrame]:
+        topics_df = topics_df.set_index(self.index)
 
         src = self.src_lang.name
         tgt = self.tgt_lang.name
 
-        def explode_sentences(df: DataFrame, ratio_threshold: float = 0.5) -> tuple[DataFrame, DataFrame]:
+        merged_df = pd.merge(src_df, tgt_df, on=[self.index, "pair_id"], how="outer")
+
+        src = self.src_lang.name
+        tgt = self.tgt_lang.name
+        model = SentenceTransformer("sentence-transformers/LaBSE")
+
+        def explode_sentences(merged_df: DataFrame) -> tuple[DataFrame, DataFrame]:
             all_pairs = []
             md = []
 
-            for talk_id, row in tqdm(df.iterrows(), total=len(df), desc='Aligning'):
-                src_txt = row[src]
-                tgt_txt = row[tgt]
-                topics = row['topics']
+            for talk_id, group in tqdm(
+                merged_df.groupby(self.index), total=len(topics_df), desc="Aligning..."
+            ):
+                group_sorted = group.sort_values("pair_id").reset_index(drop=True)
+                topics = topics_df.loc[talk_id, "topics"]
+                topics = topics_df.loc[talk_id, "topics"]
 
-                src_sentences = [s.text for s in self.spacy_src(src_txt).sents]
-                tgt_sentences = [s.text for s in self.spacy_tgt(tgt_txt).sents]
+                # Split sentences
+                src_sentences = group_sorted[src].dropna().tolist()
+                tgt_sentences = group_sorted[tgt].dropna().tolist()
 
-                num_src = len(src_sentences)
-                num_tgt = len(tgt_sentences)
-                min_len = min(num_src, num_tgt)
-                base_ratio = min_len / max(num_src, num_tgt) if max(num_src, num_tgt) else 0
-
-                if base_ratio < ratio_threshold:
-                    tgt_text_fixed = add_missing_periods(tgt_txt)
-                    tgt_sentences_fixed = [s.text for s in self.spacy_tgt(tgt_text_fixed).sents]
-                    added_ratio = (len(tgt_sentences_fixed) - len(tgt_sentences)) / max(len(tgt_sentences), 1)
-                    # Use the fixed version only if it cleary helped
-                    if len(tgt_sentences_fixed) > len(tgt_sentences):
-                        tgt_sentences = tgt_sentences_fixed
-                        num_tgt = len(tgt_sentences)
-                        min_len = min(num_src, num_tgt)
-                    else:
-                        added_ratio = 0.0
-                else:
-                    added_ratio = 0.0
-
-                for i in range(min_len):
+                pairs = align_semantic(model, src_sentences, tgt_sentences)
+                for i, (src_s, tgt_s, score) in enumerate(pairs):
                     all_pairs.append(
                         {
                             self.index: talk_id,
-                            'pair_id': i,
-                            src: src_sentences[i],
-                            tgt: tgt_sentences[i],
+                            "pair_id": f"{i:03d}",
+                            src: src_s,
+                            tgt: tgt_s,
+                            "similarity": score,
                         }
                     )
 
                 md.append(
                     {
                         self.index: talk_id,
-                        f"num_sentences_{src}": num_src,
-                        f"num_sentences_{tgt}": num_tgt,
-                        "num_paired": min_len,
-                        "sentence_diff": abs(num_src - num_tgt),
-                        "match_ratio": min_len / max(num_src, num_tgt)
-                        if max(num_src, num_tgt)
+                        f"num_sentences_{src}": len(src_sentences),
+                        f"num_sentences_{tgt}": len(tgt_sentences),
+                        "num_paired": len(pairs),
+                        "avg_similarity": sum(p[2] for p in pairs) / len(pairs)
+                        if pairs
                         else 0,
-                        'topics': topics,
-                        "added_sentence_ratio": added_ratio
+                        "topics": topics,
                     }
                 )
 
-            return DataFrame(all_pairs).set_index(self.index), DataFrame(
-                md
-            ).set_index(self.index)
+            return DataFrame(all_pairs).set_index(self.index), DataFrame(md).set_index(
+                self.index
+            )
 
-        df, md_df = explode_sentences(df)
-        align_anaylis(md_df, src, tgt)
+        df, md_df = explode_sentences(merged_df)
         return (df, md_df)
 
+    @step(index=6)
+    def align_multi_merge_segments(
+        self, src_df: DataFrame, tgt_df: DataFrame, topics_df: DataFrame
+    ) -> tuple[DataFrame]:
+        topics_df = topics_df.set_index(self.index)
+
+        src = self.src_lang.name
+        tgt = self.tgt_lang.name
+
+        merged_df = pd.merge(src_df, tgt_df, on=[self.index, "pair_id"], how="outer")
+
+        src = self.src_lang.name
+        tgt = self.tgt_lang.name
+        model = SentenceTransformer("sentence-transformers/LaBSE")
+
+        def explode_sentences(merged_df: DataFrame) -> tuple[DataFrame, DataFrame]:
+            all_pairs = []
+            md = []
+
+            for talk_id, group in tqdm(
+                merged_df.groupby(self.index), total=len(topics_df), desc="Aligning..."
+            ):
+                group_sorted = group.sort_values("pair_id").reset_index(drop=True)
+                topics = topics_df.loc[talk_id, "topics"]
+                topics = topics_df.loc[talk_id, "topics"]
+
+                # Split sentences
+                src_sentences = group_sorted[src].dropna().tolist()
+                tgt_sentences = group_sorted[tgt].dropna().tolist()
+
+                pairs, pairs_md = align_semantic_segments_mutual_merge(model, src_sentences, tgt_sentences)
+                for i, (src_s, tgt_s, score) in enumerate(pairs):
+                    all_pairs.append(
+                        {
+                            self.index: talk_id,
+                            "pair_id": f"{i:03d}",
+                            src: src_s,
+                            tgt: tgt_s,
+                            "similarity": score,
+                        }
+                    )
+
+                for pair_id, pair_md in enumerate(pairs_md):
+                    pair_md.update({self.index: talk_id, 'pair_id': pair_id})
+                    md.append(pair_md)
+
+            return DataFrame(all_pairs).set_index(self.index), DataFrame(md).set_index(
+                self.index
+            )
+
+        df, md_df = explode_sentences(merged_df)
+        return (df, md_df)
+
+    @step(index=7)
+    def align_multi_adaptive_merge_segments(
+        self, src_df: DataFrame, tgt_df: DataFrame, topics_df: DataFrame
+    ) -> tuple[DataFrame]:
+        topics_df = topics_df.set_index(self.index)
+
+        src = self.src_lang.name
+        tgt = self.tgt_lang.name
+
+        merged_df = pd.merge(src_df, tgt_df, on=[self.index, "pair_id"], how="outer")
+
+        src = self.src_lang.name
+        tgt = self.tgt_lang.name
+        model = SentenceTransformer("sentence-transformers/LaBSE")
+
+        def explode_sentences(merged_df: DataFrame) -> tuple[DataFrame, DataFrame]:
+            all_pairs = []
+            md = []
+
+            for talk_id, group in tqdm(
+                merged_df.groupby(self.index), total=len(topics_df), desc="Source", position=0
+            ):
+                group_sorted = group.sort_values("pair_id").reset_index(drop=True)
+                topics = topics_df.loc[talk_id, "topics"]
+                topics = topics_df.loc[talk_id, "topics"]
+
+                # Split sentences
+                src_sentences = group_sorted[src].dropna().tolist()
+                tgt_sentences = group_sorted[tgt].dropna().tolist()
+
+                pairs, pairs_md = align_semantic_segments_adaptive(model, src_sentences, tgt_sentences, drop_threshold=0, max_merge=5)
+                for i, (src_s, tgt_s, score) in enumerate(pairs):
+                    all_pairs.append(
+                        {
+                            self.index: talk_id,
+                            "pair_id": f"{i:03d}",
+                            src: src_s,
+                            tgt: tgt_s,
+                            "similarity": score,
+                        }
+                    )
+
+                for pair_id, pair_md in enumerate(pairs_md):
+                    pair_md.update({self.index: talk_id, 'pair_id': pair_id})
+                    md.append(pair_md)
+
+            # Merge summary
+            # if verbose:
+            #     merged = [log for log in logs if log["type"] not in ("1→1", "discarded")]
+            #     discarded = [log for log in logs if log["type"] == "discarded"]
+            #     print("\nAlignment Summary:")
+            #     print(f" - Total pairs: {len(pairs)}")
+            #     print(f" - Merged pairs: {len(merged)} ({len(merged)/len(pairs)*100:.1f}%)")
+            #     print(f" - Discarded pairs: {len(discarded)}")
+            #
+            # for e in merged[:10]:
+            #     print(
+            #         f"   • {e['type']} at src[{e['src_span'][0]}:{e['src_span'][1]}], "
+            #         f"tgt[{e['tgt_span'][0]}:{e['tgt_span'][1]}] "
+            #         f"(sim={e['similarity']})"
+            #     )
+
+
+            return DataFrame(all_pairs).set_index(self.index), DataFrame(md).set_index(
+                self.index
+            )
+
+        df, md_df = explode_sentences(merged_df)
+        return (df, md_df)
+
+    @step(
+        8,
+    )
+    def evaluate_align_ds(self, file: str) -> Tuple[pd.DataFrame]:
+        """
+        Evaluate aligned sentence pairs using COMET-QE quality estimation.
+
+        Args:
+            file: Path to CSV file with aligned sentence pairs
+
+        Returns:
+            Tuple containing DataFrame with COMET-QE scores
+        """
+        evaluator = CometQE(
+            csv_file=file,
+            src=self.src_lang.name,
+            mt=self.tgt_lang.name,
+        )
+
+        df = evaluator()
+
+        evaluator.show_stats()
+
+        return (df,)

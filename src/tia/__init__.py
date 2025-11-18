@@ -5,6 +5,7 @@ from pathlib import Path
 
 from tia.logger import get_logger
 from tia.pipes import PipelineController
+from tia.tokenizer import build_mt_tokenizer
 
 os.environ["TOKENIZERS_PARALLELISM"] = "true"
 
@@ -87,3 +88,11 @@ def main() -> None:
             log_dir=log_dir
             )
     controller.run(args.pipes)
+
+def train_tokenizer() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument('en_dataset', help="HF dataset path for English")
+    parser.add_argument('es_dataset', help="HF dataset path for Spanish")
+    args = parser.parse_args()
+
+    build_mt_tokenizer(args.en_dataset, args.es_dataset)

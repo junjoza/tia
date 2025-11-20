@@ -54,43 +54,6 @@ def count_chars_hf(ds):
     return total
 
 
-def sample_stream(ds, outfile, rate, lang):
-    with open(outfile, "w", encoding="utf-8") as f:
-        for row in tqdm(ds, desc=f"Samplign {lang}"):
-            if random.random() > rate:
-                continue
-            txt = row["text"].strip()
-            if not txt:
-                continue
-            f.write(f"{txt}\n")
-
-
-def shuffle_large_file(in_file, out_file, buffer_size=200000):
-    """
-    Shuffle a large text file using limited RAM.
-    Strategy: chunk-based shuffling.
-    """
-    lines_buffer = []
-
-    with (
-        open(in_file, "r", encoding="utf-8") as src,
-        open(out_file, "w", encoding="utf-8") as dst,
-    ):
-        for line in src:
-            lines_buffer.append(line)
-            if len(lines_buffer) >= buffer_size:
-                random.shuffle(lines_buffer)
-                for l in lines_buffer:
-                    dst.write(l)
-                lines_buffer = []
-
-        # Final flush
-        if lines_buffer:
-            random.shuffle(lines_buffer)
-            for l in lines_buffer:
-                dst.write(l)
-
-
 def balance_tokenizers(
     en_sentences: list[str], es_sentences: list[str], target_size: int
 ) -> tuple[list[str], list[str]]:
@@ -119,3 +82,9 @@ def balance_tokenizers(
     es_out = es_out[:length]
 
     return en_out, es_out
+
+def get_training_corpus(ds, keys, batch_size: int = 1000):
+    keys = keys if isinstance(keys, list) else [keys]
+    for key in keys:
+        for i in range(0, len(ds), batch_size):
+            yield ds[i: i + batch_size][key]

@@ -4,6 +4,7 @@ Provides utilities for saving and loading model checkpoints with metric tracking
 """
 
 import re
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from string import Template
@@ -11,16 +12,26 @@ from typing import Optional
 
 import torch
 
+DATA_FORMAT = "%Y%m%d%H%M%S"
+
+@dataclass
+class CheckPoint:
+    name: str
+    epoch: int
+    metric: str
+    score: float
+    date: datetime
+
 
 class CheckpointManager:
     """Manages model checkpoints with automatic scanning and metric tracking.
-    
+
     Args:
         model_dir: Directory to store/load checkpoints
         template: Filename template with placeholders (date, epoch, metric)
         primary_key: Primary metric name for checkpoint naming
     """
-    
+
     def __init__(
         self, model_dir: str | Path, template: str, primary_key: Optional[str] = None
     ):
@@ -31,13 +42,13 @@ class CheckpointManager:
 
         self.model_dir.mkdir(parents=True, exist_ok=True)
 
-    def __scan_checkpoints(self) -> list[tuple[int, str, float, str, Path]]:
+    def __scan_checkpoints(self) -> dict[Path, CheckPoint]:
         """Scan directory for existing checkpoints matching template.
-        
+
         Returns:
-            List of tuples: (epoch, metric_name, score, date, path)
+            Dictionary mapping file path to CheckPoint instance
         """
-        checkpoints = []
+        checkpoints = {}
         regex = self.template.safe_substitute(
             date=r"(\d{14})",
             epoch=r"(\d{4})",
@@ -51,24 +62,31 @@ class CheckpointManager:
             if not match:
                 continue
 
-            date = match.group(1)
+            date = datetime.strptime(match.group(1), DATA_FORMAT)
             epoch = int(match.group(2))
             metric = match.group(3)
 
             metric_name, metric_score = metric.split("_")
             score = float(metric_score)
 
-            checkpoints.append((epoch, metric_name, score, date, file))
+            checkpoint = CheckPoint(
+                name=file.name,
+                epoch=epoch,
+                metric=metric_name,
+                score=score,
+                date=date
+            )
+            checkpoints[file] = checkpoint
 
         return checkpoints
 
     def __get_path(self, epoch: int, score: float) -> Path:
         """Generate checkpoint path based on epoch and metric score.
-        
+
         Args:
             epoch: Training epoch number
             score: Metric score value
-            
+
         Returns:
             Path object for checkpoint file
         """
@@ -83,13 +101,13 @@ class CheckpointManager:
 
     def __get_latest(self) -> Optional[Path]:
         """Get path to the latest checkpoint by epoch number.
-        
+
         Returns:
             Path to latest checkpoint or None if no checkpoints exist
         """
         if not self.__checkpoints:
             return None
-        return max(self.__checkpoints, key=lambda x: x[0])[4]
+        return max(self.__checkpoints.items(), key=lambda x: x[1].epoch)[0]
 
     def __get_best(self, metric: str, higher_is_better: bool) -> Optional[Path]:
         """Get path to the best checkpoint for a specific metric.
@@ -101,19 +119,19 @@ class CheckpointManager:
         Returns:
             Path to best checkpoint or None if no matching checkpoints
         """
-        filtered = [ckpt for ckpt in self.__checkpoints if ckpt[1] == metric]
+        filtered = {path: ckpt for path, ckpt in self.__checkpoints.items() if ckpt.metric == metric}
         if not filtered:
             return None
         if higher_is_better:
-            return max(filtered, key=lambda x: (x[2], x[0]))[4]
+            return max(filtered.items(), key=lambda x: (x[1].score, x[1].epoch))[0]
         else:
-            return min(filtered, key=lambda x: (x[2], -x[0]))[4]
+            return min(filtered.items(), key=lambda x: (x[1].score, -x[1].epoch))[0]
 
-    def get_checkpoints(self) -> list[tuple[int, str, float, str, Path]]:
-        """Retrieve the list of all available checkpoints.
+    def get_checkpoints(self) -> dict[Path, CheckPoint]:
+        """Retrieve the dictionary of all available checkpoints.
 
         Returns:
-            List of tuples: (epoch, metric_name, score, date, path)
+            Dictionary mapping file path to CheckPoint instance
         """
         return self.__checkpoints.copy()
 
@@ -130,27 +148,21 @@ class CheckpointManager:
             OSError: If file deletion fails
         """
         # Ensure name has .json extension
-        if not name.endswith('.json'):
+        if not name.endswith(".json"):
             name = f"{name}.json"
 
-        # Find checkpoint in list
+        # Find checkpoint in dictionary
         checkpoint_path = self.model_dir / name
-        checkpoint_idx = None
 
-        for idx, (epoch, metric_name, score, date, path) in enumerate(self.__checkpoints):
-            if path == checkpoint_path:
-                checkpoint_idx = idx
-                break
-
-        if checkpoint_idx is None:
+        if checkpoint_path not in self.__checkpoints:
             return False
 
         # Remove file from disk
         if checkpoint_path.exists():
             checkpoint_path.unlink()
 
-        # Remove from internal list
-        self.__checkpoints.pop(checkpoint_idx)
+        # Remove from internal dictionary
+        del self.__checkpoints[checkpoint_path]
 
         return True
 
@@ -161,12 +173,12 @@ class CheckpointManager:
         higher_is_better: Optional[bool] = False,
     ) -> Optional[Path]:
         """Load checkpoint based on selection mode.
-        
+
         Args:
             mode: Loading mode - 'latest', 'best', or tuple of (epoch, metric)
             metric: Metric name (required for 'best' mode)
             higher_is_better: Whether higher is better (for 'best' mode)
-            
+
         Returns:
             Path to selected checkpoint or None if not found
         """
@@ -176,8 +188,8 @@ class CheckpointManager:
             case "best":
                 return self.__get_best(metric, higher_is_better)
             case (epoch, metric):
-                for ep, m, score, date, path in self.__checkpoints:
-                    if ep == epoch and m == metric:
+                for path, ckpt in self.__checkpoints.items():
+                    if ckpt.epoch == epoch and ckpt.metric == metric:
                         return path
                 return None
             case _:
@@ -193,7 +205,7 @@ class CheckpointManager:
         primary_key: Optional = None,
     ) -> Path:
         """Save model checkpoint with metrics.
-        
+
         Args:
             model: PyTorch model to save
             optimzier: Optimizer state to save
@@ -201,10 +213,10 @@ class CheckpointManager:
             epoch: Current epoch number
             metrics: Dictionary of metric names and values
             primary_key: Primary metric for filename (overrides constructor value)
-            
+
         Returns:
             Path where checkpoint was saved
-            
+
         Raises:
             ValueError: If primary_key not found in metrics
         """
@@ -223,4 +235,15 @@ class CheckpointManager:
             },
             ckpt_path,
         )
+
+        # Add checkpoint to internal dictionary
+        checkpoint = CheckPoint(
+            name=ckpt_path.name,
+            epoch=epoch,
+            metric=self.primary_metric,
+            score=metrics[self.primary_metric],
+            date=datetime.now()
+        )
+        self.__checkpoints[ckpt_path] = checkpoint
+
         return ckpt_path

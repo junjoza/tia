@@ -10,6 +10,9 @@ TIA (Translation and Integrity Analysis) is a Python-based pipeline for cleaning
 
 ### Setup and Dependencies
 ```bash
+# Initialize environment
+conda activate master_tia
+
 # Install all dependencies
 uv sync
 

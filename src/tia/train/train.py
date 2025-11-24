@@ -1,3 +1,32 @@
+"""Training loop and validation for transformer model.
+
+This module implements the main training loop for the transformer-based
+machine translation model, including validation, metric computation, and
+checkpoint management.
+
+Key Features:
+    - Full training loop with progress tracking via tqdm
+    - Validation loop with greedy decoding
+    - Automatic checkpoint saving based on metrics
+    - TensorBoard logging for loss and metrics
+    - Support for resuming from checkpoints
+    - Cross-entropy loss with label smoothing
+
+The training process:
+    1. Load configuration and initialize model
+    2. Resume from checkpoint if available
+    3. For each epoch:
+        a. Train on batches with backpropagation
+        b. Run validation and compute metrics (CER, WER, BLEU)
+        c. Save checkpoint with current metrics
+    4. Log all metrics to TensorBoard
+
+Example:
+    >>> from pathlib import Path
+    >>> config_path = Path('config.json')
+    >>> train(config_path)
+"""
+
 import os
 from pathlib import Path
 
@@ -24,6 +53,28 @@ def run_validation(
     writer,
     num_examples=2,
 ) -> dict[str, float]:
+    """Run validation loop and compute translation quality metrics.
+
+    Performs greedy decoding on the validation set and computes character error
+    rate (CER), word error rate (WER), and BLEU score. Prints example translations
+    to console and logs all metrics to TensorBoard.
+
+    Args:
+        model: Trained transformer model in eval mode
+        validation_ds: Validation dataloader (batch size must be 1)
+        tokenizer: Tokenizer for decoding model outputs
+        max_len: Maximum sequence length for decoding
+        device: Torch device (cpu/cuda/mps)
+        global_step: Current global training step for logging
+        writer: TensorBoard SummaryWriter for metric logging
+        num_examples: Number of translation examples to print to console (default: 2)
+
+    Returns:
+        Dictionary with validation metrics: {'cer': float, 'wer': float, 'bleu': float}
+
+    Note:
+        The validation dataloader must have batch_size=1 for greedy decoding.
+    """
     model.eval()
     count = 0
 
@@ -83,7 +134,35 @@ def run_validation(
     return get_metrics(writer, expected, predicted, global_step)
 
 
-def train(config_path: Path):
+def train(config_path: Path) -> None:
+    """Main training function for transformer model.
+
+    Orchestrates the complete training pipeline including:
+        - Device selection and configuration loading
+        - Model, tokenizer, and dataloader initialization
+        - Checkpoint loading for resume capability
+        - Training loop with backpropagation
+        - Validation and metric computation
+        - Checkpoint saving and TensorBoard logging
+
+    The function automatically:
+        - Detects best available device (CUDA > MPS > CPU)
+        - Resumes from latest checkpoint if available
+        - Logs training loss and validation metrics to TensorBoard
+        - Saves checkpoints after each epoch with BLEU score
+
+    Args:
+        config_path: Path to JSON configuration file containing all training parameters
+
+    Raises:
+        FileNotFoundError: If config_path does not exist
+        ValidationError: If configuration JSON is invalid
+
+    Example:
+        >>> from pathlib import Path
+        >>> config = Path('configs/train_config.json')
+        >>> train(config)
+    """
     device = get_device()
     config = Config.model_validate_json(config_path.read_bytes())
     ckpts = CheckpointManager(config.model.path, config.model.template)

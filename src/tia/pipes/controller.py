@@ -1,4 +1,5 @@
 import argparse
+import pandas as pd
 import sys
 import time
 from typing import Optional
@@ -31,6 +32,7 @@ class PipelineController:
             log_dir: Directory for logging (optional)
         """
         self.logger = logging.getLogger(__name__)
+        self.out_dir = log_dir
         self.title = Title(
             "title",
             out_dir=log_dir,
@@ -74,6 +76,7 @@ class PipelineController:
             pipeline_type: 'title', 'desc', or 'all'
         """
         start_time = time.time()
+        out_files = []
 
         try:
             for pipe in self:
@@ -86,9 +89,20 @@ class PipelineController:
                 pipe.save_all_steps()
                 pipe.visualize()
                 pipe.run()
+                out_files.append(*pipe.get_last_ouput())
         except Exception as e:
             self.logger.error(f"Pipeline execution failed: {e}")
             sys.exit(1)
+
+        if target == 'all':
+            dfs = [pd.read_csv(out) for out in out_files]
+            df = pd.concat(dfs)
+            size = len(df)
+            df = df[df['comet_qe'] >= 0.70]
+            df = df[['talk_id', 'en', 'es', 'comet_qe']].sort_values(by='comet_qe')
+            df.to_csv(f'{self.out_dir}/out.csv', index=False)
+            self.logger.info(f'Saved {len(df):,}/{size:,} rows which are good for MT!')
+            self.logger.info("Let do some TRAINING! :D")
 
         total_time = time.time() - start_time
         self.logger.info(f"Total execution time: {total_time:.2f} seconds")

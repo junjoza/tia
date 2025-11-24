@@ -291,5 +291,6 @@ class Description(Pipeline):
         df = evaluator()
 
         evaluator.show_stats()
+        df = df.set_index(self.index)
 
         return (df,)

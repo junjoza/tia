@@ -9,9 +9,15 @@ from pandas import DataFrame
 from sentence_transformers import SentenceTransformer
 from tqdm import tqdm
 
-from tia.evaluators import LanguageValidator, CometQE
+from tia.evaluators import CometQE, LanguageValidator
 from tia.pipes.core import Pipeline, step
-from tia.utils import align_anaylis, align_semantic, get_lang_from_file, align_semantic_segments_mutual_merge,align_semantic_segments_adaptive
+from tia.utils import (
+    align_anaylis,
+    align_semantic,
+    align_semantic_segments_adaptive,
+    align_semantic_segments_mutual_merge,
+    get_lang_from_file,
+)
 
 
 class Talk(Pipeline):
@@ -139,13 +145,22 @@ class Talk(Pipeline):
             ),
         )
 
-        self.update_step_args("evaluate_align_ds", f"{self.prefix}-8.0-align_simple.csv")
+        self.update_step_args(
+            "evaluate_align_ds", f"{self.prefix}-8.0-align_simple.csv"
+        )
 
         self.set_files(
             "evaluate_align_ds",
             output_files=(f"{self.prefix}-8.3-eval-aligned-cometqe.csv",),
         )
 
+        self.set_files(
+            "final_cleanup",
+            input_files=(f"{self.prefix}-8.3-eval-aligned-cometqe.csv",),
+            output_files=(
+                f"{self.prefix}-9.0-en_to_es.csv",
+            ),
+        )
 
     @step(index=1)
     def merge_src_tgt_files(
@@ -309,7 +324,7 @@ class Talk(Pipeline):
             for talk_id, group in tqdm(
                 merged_df.groupby(self.index), total=len(topics_df), desc="Aligning..."
             ):
-            # for talk_id, group in merged_df.groupby(self.index):
+                # for talk_id, group in merged_df.groupby(self.index):
                 group_sorted = group.sort_values("pair_id").reset_index(drop=True)
                 topics = topics_df.loc[talk_id, "topics"]
                 topics = topics_df.loc[talk_id, "topics"]
@@ -442,7 +457,9 @@ class Talk(Pipeline):
                 src_sentences = group_sorted[src].dropna().tolist()
                 tgt_sentences = group_sorted[tgt].dropna().tolist()
 
-                pairs, pairs_md = align_semantic_segments_mutual_merge(model, src_sentences, tgt_sentences)
+                pairs, pairs_md = align_semantic_segments_mutual_merge(
+                    model, src_sentences, tgt_sentences
+                )
                 for i, (src_s, tgt_s, score) in enumerate(pairs):
                     all_pairs.append(
                         {
@@ -455,7 +472,7 @@ class Talk(Pipeline):
                     )
 
                 for pair_id, pair_md in enumerate(pairs_md):
-                    pair_md.update({self.index: talk_id, 'pair_id': pair_id})
+                    pair_md.update({self.index: talk_id, "pair_id": pair_id})
                     md.append(pair_md)
 
             return DataFrame(all_pairs).set_index(self.index), DataFrame(md).set_index(
@@ -485,7 +502,10 @@ class Talk(Pipeline):
             md = []
 
             for talk_id, group in tqdm(
-                merged_df.groupby(self.index), total=len(topics_df), desc="Source", position=0
+                merged_df.groupby(self.index),
+                total=len(topics_df),
+                desc="Source",
+                position=0,
             ):
                 group_sorted = group.sort_values("pair_id").reset_index(drop=True)
                 topics = topics_df.loc[talk_id, "topics"]
@@ -495,7 +515,9 @@ class Talk(Pipeline):
                 src_sentences = group_sorted[src].dropna().tolist()
                 tgt_sentences = group_sorted[tgt].dropna().tolist()
 
-                pairs, pairs_md = align_semantic_segments_adaptive(model, src_sentences, tgt_sentences, drop_threshold=0, max_merge=5)
+                pairs, pairs_md = align_semantic_segments_adaptive(
+                    model, src_sentences, tgt_sentences, drop_threshold=0, max_merge=5
+                )
                 for i, (src_s, tgt_s, score) in enumerate(pairs):
                     all_pairs.append(
                         {
@@ -508,7 +530,7 @@ class Talk(Pipeline):
                     )
 
                 for pair_id, pair_md in enumerate(pairs_md):
-                    pair_md.update({self.index: talk_id, 'pair_id': pair_id})
+                    pair_md.update({self.index: talk_id, "pair_id": pair_id})
                     md.append(pair_md)
 
             # Merge summary
@@ -526,7 +548,6 @@ class Talk(Pipeline):
             #         f"tgt[{e['tgt_span'][0]}:{e['tgt_span'][1]}] "
             #         f"(sim={e['similarity']})"
             #     )
-
 
             return DataFrame(all_pairs).set_index(self.index), DataFrame(md).set_index(
                 self.index
@@ -557,5 +578,26 @@ class Talk(Pipeline):
         df = evaluator()
 
         evaluator.show_stats()
+        df = df.set_index(self.index)
 
+        return (df,)
+
+    @step(
+        9,
+    )
+    def final_cleanup(self, df: DataFrame) -> Tuple[pd.DataFrame]:
+        df = df.set_index(self.index)
+
+        src = self.src_lang.name
+        tgt = self.tgt_lang.name
+
+        def my_clean(text: str) -> str:
+            dashes = r"\-–—"
+            text = re.sub(rf"[{dashes}]\s[{dashes}]", "", text)
+            text = re.sub(r"\s{2,}", " ", text)
+            text = re.sub(r"\s+([,.!?;:])", r"\1", text)
+            return text.strip()
+
+        df[src] = df[src].apply(my_clean)
+        df[tgt] = df[tgt].apply(my_clean)
         return (df,)

@@ -439,3 +439,7 @@ class Pipeline:
         self.logger.info(
             f"Pipeline '{self.__class__.__name__}' completed in {total_time:.2f}s!"
         )
+
+    def get_last_ouput(self) -> str:
+        _, last_step = self.steps[-1]
+        return last_step.out_files

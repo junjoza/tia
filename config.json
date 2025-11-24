@@ -1,0 +1,32 @@
+{
+  "vocab_size": 11514,
+  "d_model": 512,
+  "seq_len": 128,
+  "batch_size": 16,
+  "num_epochs": 5,
+  "lr": 0.0001,
+  "src": "en",
+  "tgt": "es",
+  "model": {
+    "path": "../tia_models/translation/",
+    "template": "tia_translation-{date}-{epoch}-{metric}.json",
+    "corpus": "./opti-tia/out.csv"
+  },
+  "preload": "best",
+  "tokenizer": {
+    "path": "../tia_models/tokenizers/",
+    "template": "{corpus}-{vocab_size}-{src}-{tgt}-bpe-tokenizer.json",
+    "corpus": "yo-lo-pregunto-spanish-vs-billion-llm-corpus",
+    "special_tokens": {
+      "bos_token": "<BOS>",
+      "eos_token": "<EOS>",
+      "pad_token": "<PAD>",
+      "en_token": "<EN>",
+      "es_token": "<ES>"
+    }
+  },
+  "metrics": {
+    "path": "../tia_metrics",
+    "metrics": ["wer", "blue", "lr"]
+  }
+}

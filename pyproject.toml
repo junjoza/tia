@@ -15,6 +15,7 @@ dependencies = [
     "rapidfuzz>=3.14.1",
     "sentence-transformers>=5.1.2",
     "spacy>=3.8.7",
+    "tensorboard>=2.20.0",
     "torch>=2.9.0",
     "torchmetrics>=0.10.3",
     "unbabel-comet>=2.2.7",
@@ -24,6 +25,7 @@ dependencies = [
 tia = "tia:main"
 build_tokenizer = 'tia:build_tokenizer_ds'
 train_tokenizers = 'tia:train_tokenizers'
+train = 'tia:train'
 
 [build-system]
 requires = ["uv_build>=0.9.4,<0.10.0"]

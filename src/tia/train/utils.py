@@ -26,7 +26,8 @@ import torch
 import torchmetrics
 from torch.utils.data import DataLoader
 from tqdm import tqdm
-from transfomers import PreTrainedTokenizerFast
+from transformers import PreTrainedTokenizerFast
+from comet import load_from_checkpoint
 
 from tia.transformers.youtube import Transformer
 
@@ -54,7 +55,7 @@ def get_device() -> torch.device:
         Device memory: 10.0 GB
     """
     device = (
-        "cude"
+        "cuda"
         if torch.cuda.is_available()
         else "mps"
         if torch.backends.mps.is_available()
@@ -201,6 +202,12 @@ def get_datasets(config: Config, tokenizer: PreTrainedTokenizerFast) -> tuple[Da
     )
     train_dl = DataLoader(train_ds, batch_size=config.batch_size, shuffle=True)
     val_dl = DataLoader(val_ds, batch_size=1, shuffle=1)
+    print("Example:")
+    print(f"SRC text: {train_ds[0]['src_text']}")
+    print(f"TGT text: {train_ds[0]['tgt_text']}")
+    print(f"Encoder Inputs: {train_ds[1]['encoder_input']}")
+    print(f"Decoder Inputs: {train_ds[0]['decoder_input']}")
+    print(f"Labels: {train_ds[0]['label']}")
     return train_dl, val_dl
 
 
@@ -242,9 +249,13 @@ def get_tokenizer(config: Config) -> PreTrainedTokenizerFast:
     filename = path / template
     print(f"Tokenizer filename: '{filename}'")
     print(f"kwargs: {t_config.special_tokens.dict()}")
-    return PreTrainedTokenizerFast(
+    tokenizer =  PreTrainedTokenizerFast(
         tokenizer_file=str(filename), **t_config.special_tokens.dict()
     )
+    print("Special tokens:")
+    for name, token in t_config.special_tokens.dict().items():
+        print(f"name:{name} -> token:{token} -> id:{tokenizer.convert_tokens_to_ids(token)}")
+    return tokenizer
 
 
 def model_preload(model: Transformer, optimizer, model_file) -> tuple[int, int]:
@@ -282,7 +293,7 @@ def model_preload(model: Transformer, optimizer, model_file) -> tuple[int, int]:
     return state["epoch"] + 1, state["global_step"]
 
 
-def get_metrics(writer, y, y_pred, global_step: int) -> dict[str, float]:
+def get_metrics(writer, X: str, y, y_pred, global_step: int) -> dict[str, float]:
     """Compute translation metrics (CER, WER, BLEU) and log to TensorBoard.
 
     Calculates three standard machine translation metrics:
@@ -314,24 +325,52 @@ def get_metrics(writer, y, y_pred, global_step: int) -> dict[str, float]:
         >>> print(f"BLEU: {metrics['bleu']:.4f}")
     """
     if not writer:
-        return {"cer": 0.0, "wer": 0.0, "bleu": 0.0}
+        return {"cer": 999.0, "wer": 999.0, "bleu": 0.0, "comet": 0.0}
 
     # Evaluate the character error rate
     # Compute the char error rate
     metric = torchmetrics.CharErrorRate()
     cer = metric(y_pred, y)
     writer.add_scalar("validation cer", cer, global_step)
-    writer.flush()
 
     # Compute the word error rate
     metric = torchmetrics.WordErrorRate()
     wer = metric(y_pred, y)
     writer.add_scalar("validation wer", wer, global_step)
-    writer.flush()
 
     # Compute the BLEU metric
     metric = torchmetrics.BLEUScore()
     bleu = metric(y_pred, y)
     writer.add_scalar("validation BLEU", bleu, global_step)
+
+    comet = load_from_checkpoint("Unbabel/wmt22-comet-da")
+
+    # COMET expects a list of dicts:
+    data = [
+        {
+            "src": s,
+            "ref": t,      # reference
+            "mt": p,      # model output
+        }
+        for s, t, p in zip(X, y, y_pred)
+    ]
+
+    try:
+        comet_score = comet.predict(
+            predictions=data,
+            model="Unbabel/wmt22-comet-da"  # 3-argument COMET model
+        )["scores"][0]
+    except Exception as e:
+        print("⚠️ COMET failed:", e)
+        comet_score = 0.0
+
+    writer.add_scalar("validation comet_qe", comet_score, global_step)
     writer.flush()
+
+    return {
+        "cer": cer.item(),
+        "wer": wer.item(),
+        "bleu": bleu.item(),
+        "comet_qe": float(comet_score),
+    }
     return {"cer": cer.item(), "wer": wer.item(), "bleu": bleu.item()}

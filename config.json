@@ -10,7 +10,9 @@
   "model": {
     "path": "../tia_models/translation/",
     "template": "tia_translation-{date}-{epoch}-{metric}.json",
-    "corpus": "./opti-tia/out.csv"
+    "corpus": "./opti-tia/out.csv",
+    "max_checkpoints": 5,
+    "higher_is_better": true
   },
   "preload": "best",
   "tokenizer": {
@@ -28,5 +30,13 @@
   "metrics": {
     "path": "../tia_metrics",
     "metrics": ["wer", "blue", "lr"]
+  },
+  "early_stopping": {
+    "enabled": true,
+    "patience": 5,
+    "min_delta": 0.0,
+    "monitor": "comet",
+    "higher_is_better": true,
+    "verbose": false
   }
 }

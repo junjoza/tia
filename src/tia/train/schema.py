@@ -42,11 +42,15 @@ class BaseConfigModel(BaseModel):
         path: Directory path for storing files (models, tokenizers, etc.)
         template: Filename template with placeholders for dynamic naming
         corpus: Path to the training corpus CSV file
+        max_checkpoints: Maximum number of checkpoints to keep (None = unlimited)
+        higher_is_better: Whether higher metric values are better for checkpoint selection
     """
 
     path: str
     template: str
     corpus: str
+    max_checkpoints: int | None = None
+    higher_is_better: bool = True
 
 
 class SpecialTokens(BaseModel):
@@ -97,6 +101,33 @@ class MetricsConfig(BaseModel):
     metrics: list[str]
 
 
+class EarlyStoppingConfig(BaseModel):
+    """Early stopping configuration to prevent overfitting.
+
+    Attributes:
+        enabled: Whether to use early stopping (default: False)
+        patience: Number of epochs to wait for improvement before stopping
+        min_delta: Minimum change in monitored metric to qualify as improvement
+        monitor: Metric to monitor ('bleu', 'cer', 'wer', or 'loss')
+        higher_is_better: True if higher metric values are better (e.g., BLEU),
+                         False if lower is better (e.g., loss, CER, WER)
+        verbose: Print messages when metric improves or patience counter increases
+
+    Example:
+        >>> # Stop training if BLEU doesn't improve for 5 epochs
+        >>> early_stopping = EarlyStoppingConfig(
+        ...     enabled=True, patience=5, monitor='bleu', higher_is_better=True
+        ... )
+    """
+
+    enabled: bool = False
+    patience: int = 5
+    min_delta: float = 0.0
+    monitor: str = "bleu"
+    higher_is_better: bool = True
+    verbose: bool = True
+
+
 class Config(BaseModel):
     """Main training configuration aggregating all sub-configurations.
 
@@ -115,12 +146,13 @@ class Config(BaseModel):
         model: Model checkpoint configuration (path, template, corpus)
         tokenizer: Tokenizer configuration with special tokens
         metrics: Metrics tracking configuration for evaluation
+        early_stopping: Early stopping configuration (optional)
 
     Note:
         Configuration can be loaded from JSON using:
         >>> config = Config.model_validate_json(json_path.read_bytes())
     """
-    
+
     vocab_size: int
     d_model: int
     seq_len: int
@@ -132,3 +164,4 @@ class Config(BaseModel):
     model: BaseConfigModel
     tokenizer: TokenizerConfig
     metrics: MetricsConfig
+    early_stopping: EarlyStoppingConfig = EarlyStoppingConfig()

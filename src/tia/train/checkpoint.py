@@ -1,6 +1,7 @@
 """Checkpoint management for PyTorch model training.
 
-Provides utilities for saving and loading model checkpoints with metric tracking.
+Provides utilities for saving and loading model checkpoints with metric tracking,
+top-k checkpoint management, and early stopping mechanism.
 """
 
 import re
@@ -14,6 +15,102 @@ import torch
 
 DATA_FORMAT = "%Y%m%d%H%M%S"
 
+
+class EarlyStopping:
+    """Early stopping mechanism to halt training when metric stops improving.
+
+    Tracks a metric across epochs and triggers early stopping if no improvement
+    is observed for a specified number of consecutive epochs (patience).
+
+    Args:
+        patience: Number of epochs to wait for improvement before stopping
+        min_delta: Minimum change in monitored metric to qualify as improvement
+        higher_is_better: True if higher metric values are better (e.g., BLEU),
+                         False if lower is better (e.g., loss, CER, WER)
+        verbose: Print messages when metric improves or patience counter increases
+
+    Attributes:
+        best_score: Best metric value observed so far
+        counter: Number of epochs without improvement
+        early_stop: Flag indicating whether to stop training
+
+    Example:
+        >>> early_stopping = EarlyStopping(patience=5, higher_is_better=True)
+        >>> for epoch in range(num_epochs):
+        ...     val_metric = validate(model)
+        ...     early_stopping(val_metric)
+        ...     if early_stopping.early_stop:
+        ...         print("Early stopping triggered!")
+        ...         break
+    """
+
+    def __init__(
+        self,
+        patience: int = 5,
+        min_delta: float = 0.0,
+        higher_is_better: bool = True,
+        verbose: bool = True,
+    ):
+        self.patience = patience
+        self.min_delta = min_delta
+        self.higher_is_better = higher_is_better
+        self.verbose = verbose
+
+        self.counter = 0
+        self.best_score: Optional[float] = None
+        self.early_stop = False
+
+    def __call__(self, metric: float) -> None:
+        """Update early stopping state with new metric value.
+
+        Args:
+            metric: Current epoch's metric value to evaluate
+        """
+        if self.best_score is None:
+            # First epoch
+            self.best_score = metric
+            if self.verbose:
+                print(f"Initial metric: {metric:.6f}")
+        elif self._is_improvement(metric):
+            # Improvement detected
+            if self.verbose:
+                print(
+                    f"Metric improved from {self.best_score:.6f} to {metric:.6f}"
+                )
+            self.best_score = metric
+            self.counter = 0
+        else:
+            # No improvement
+            self.counter += 1
+            if self.verbose:
+                print(
+                    f"No improvement. Patience counter: {self.counter}/{self.patience}"
+                )
+            if self.counter >= self.patience:
+                self.early_stop = True
+                if self.verbose:
+                    print(f"Early stopping triggered after {self.counter} epochs without improvement")
+
+    def _is_improvement(self, metric: float) -> bool:
+        """Check if metric represents an improvement over best score.
+
+        Args:
+            metric: Current metric value
+
+        Returns:
+            True if metric improved beyond min_delta threshold
+        """
+        if self.higher_is_better:
+            return metric > (self.best_score + self.min_delta)
+        else:
+            return metric < (self.best_score - self.min_delta)
+
+    def reset(self) -> None:
+        """Reset early stopping state to initial values."""
+        self.counter = 0
+        self.best_score = None
+        self.early_stop = False
+
 @dataclass
 class CheckPoint:
     name: str
@@ -24,20 +121,37 @@ class CheckPoint:
 
 
 class CheckpointManager:
-    """Manages model checkpoints with automatic scanning and metric tracking.
+    """Manages model checkpoints with automatic scanning, metric tracking, and top-k pruning.
+
+    Automatically maintains only the top-k checkpoints based on the primary metric,
+    removing worse-performing checkpoints when the limit is exceeded.
 
     Args:
         model_dir: Directory to store/load checkpoints
         template: Filename template with placeholders (date, epoch, metric)
         primary_key: Primary metric name for checkpoint naming
+        max_checkpoints: Maximum number of checkpoints to keep (None = unlimited)
+        higher_is_better: Whether higher metric values are better for top-k selection
+
+    Example:
+        >>> # Keep only top 5 checkpoints based on BLEU score (higher is better)
+        >>> ckpts = CheckpointManager("./models", "model_{date}_{epoch}_{metric}.json",
+        ...                          primary_key="bleu", max_checkpoints=5, higher_is_better=True)
     """
 
     def __init__(
-        self, model_dir: str | Path, template: str, primary_key: Optional[str] = None
+        self,
+        model_dir: str | Path,
+        template: str,
+        primary_key: Optional[str] = None,
+        max_checkpoints: Optional[int] = None,
+        higher_is_better: bool = True,
     ):
         self.model_dir = Path(model_dir)
         self.template = Template(template)
         self.primary_metric = primary_key
+        self.max_checkpoints = max_checkpoints
+        self.higher_is_better = higher_is_better
         self.__checkpoints = self.__scan_checkpoints()
 
         self.model_dir.mkdir(parents=True, exist_ok=True)
@@ -127,6 +241,28 @@ class CheckpointManager:
         else:
             return min(filtered.items(), key=lambda x: (x[1].score, -x[1].epoch))[0]
 
+    def __get_worst_for_metric(self, metric: str) -> Optional[Path]:
+        """Get path to the worst checkpoint for the primary metric.
+
+        Uses the manager's higher_is_better setting to determine worst checkpoint.
+        This is used for top-k pruning when max_checkpoints is set.
+
+        Args:
+            metric: Metric name to compare
+
+        Returns:
+            Path to worst checkpoint or None if no matching checkpoints
+        """
+        filtered = {path: ckpt for path, ckpt in self.__checkpoints.items() if ckpt.metric == metric}
+        if not filtered:
+            return None
+        if self.higher_is_better:
+            # If higher is better, worst is minimum
+            return min(filtered.items(), key=lambda x: (x[1].score, -x[1].epoch))[0]
+        else:
+            # If lower is better, worst is maximum
+            return max(filtered.items(), key=lambda x: (x[1].score, x[1].epoch))[0]
+
     def get_checkpoints(self) -> dict[Path, CheckPoint]:
         """Retrieve the dictionary of all available checkpoints.
 
@@ -204,7 +340,10 @@ class CheckpointManager:
         metrics: dict[str, float],
         primary_key: Optional = None,
     ) -> Path:
-        """Save model checkpoint with metrics.
+        """Save model checkpoint with metrics and automatic top-k pruning.
+
+        Saves the checkpoint and automatically removes the worst checkpoint if
+        max_checkpoints limit is exceeded for the primary metric.
 
         Args:
             model: PyTorch model to save
@@ -219,6 +358,10 @@ class CheckpointManager:
 
         Raises:
             ValueError: If primary_key not found in metrics
+
+        Note:
+            If max_checkpoints is set, this will automatically delete the worst
+            checkpoint when the limit is exceeded, keeping only the top-k best.
         """
         self.primary_metric = primary_key if primary_key else self.primary_metric
         if self.primary_metric not in metrics:
@@ -245,5 +388,21 @@ class CheckpointManager:
             date=datetime.now()
         )
         self.__checkpoints[ckpt_path] = checkpoint
+
+        # Prune checkpoints if we exceed max_checkpoints
+        if self.max_checkpoints is not None:
+            # Count checkpoints with the same metric as primary_metric
+            metric_checkpoints = {
+                path: ckpt for path, ckpt in self.__checkpoints.items()
+                if ckpt.metric == self.primary_metric
+            }
+
+            if len(metric_checkpoints) > self.max_checkpoints:
+                # Find and remove the worst checkpoint
+                worst_path = self.__get_worst_for_metric(self.primary_metric)
+                if worst_path:
+                    print(f"Removing worst checkpoint: {worst_path.name} "
+                          f"(score: {self.__checkpoints[worst_path].score:.6f})")
+                    self.remove(worst_path.name)
 
         return ckpt_path

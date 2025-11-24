@@ -34,7 +34,7 @@ from transformers import PreTrainedTokenizerFast
 
 from tia.transformers.youtube import Transformer
 
-from .dataset import causal_mask
+from tia.train.dataset import causal_mask
 
 
 def greedy_decode(

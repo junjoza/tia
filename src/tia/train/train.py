@@ -38,7 +38,7 @@ from tqdm import tqdm
 from tia.transformers import greedy_decode
 from tia.transformers.youtube import build_transformer
 
-from .checkpoint import CheckpointManager
+from .checkpoint import CheckpointManager, EarlyStopping
 from .schema import Config
 from .utils import get_datasets, get_device, get_metrics, get_tokenizer, model_preload
 
@@ -131,11 +131,11 @@ def run_validation(
                 batch_iter.write("-" * console_width)
                 break
 
-    return get_metrics(writer, expected, predicted, global_step)
+    return get_metrics(writer, source_texts, expected, predicted, global_step)
 
 
 def train(config_path: Path) -> None:
-    """Main training function for transformer model.
+    """Main training function for transformer model with early stopping and top-k checkpoints.
 
     Orchestrates the complete training pipeline including:
         - Device selection and configuration loading
@@ -143,13 +143,17 @@ def train(config_path: Path) -> None:
         - Checkpoint loading for resume capability
         - Training loop with backpropagation
         - Validation and metric computation
-        - Checkpoint saving and TensorBoard logging
+        - Checkpoint saving with automatic top-k pruning
+        - Early stopping to prevent overfitting
+        - TensorBoard logging
 
     The function automatically:
         - Detects best available device (CUDA > MPS > CPU)
         - Resumes from latest checkpoint if available
         - Logs training loss and validation metrics to TensorBoard
         - Saves checkpoints after each epoch with BLEU score
+        - Removes worst checkpoints when max_checkpoints limit is exceeded
+        - Stops training early if monitored metric doesn't improve
 
     Args:
         config_path: Path to JSON configuration file containing all training parameters
@@ -162,11 +166,37 @@ def train(config_path: Path) -> None:
         >>> from pathlib import Path
         >>> config = Path('configs/train_config.json')
         >>> train(config)
+
+    Configuration Features:
+        - Set model.max_checkpoints to limit number of saved checkpoints
+        - Set model.higher_is_better to specify metric optimization direction
+        - Enable early_stopping.enabled to use early stopping
+        - Configure early_stopping.patience for number of epochs to wait
+        - Set early_stopping.monitor to track specific metric ('bleu', 'cer', 'wer')
     """
     device = get_device()
     config = Config.model_validate_json(config_path.read_bytes())
-    ckpts = CheckpointManager(config.model.path, config.model.template)
+
+    # Initialize checkpoint manager with top-k configuration
+    ckpts = CheckpointManager(
+        config.model.path,
+        config.model.template,
+        max_checkpoints=config.model.max_checkpoints,
+        higher_is_better=config.model.higher_is_better,
+    )
     model_file = ckpts.load("latest")
+
+    # Initialize early stopping if enabled
+    early_stopping = None
+    if config.early_stopping.enabled:
+        early_stopping = EarlyStopping(
+            patience=config.early_stopping.patience,
+            min_delta=config.early_stopping.min_delta,
+            higher_is_better=config.early_stopping.higher_is_better,
+            verbose=config.early_stopping.verbose,
+        )
+        print(f"\nEarly stopping enabled: monitoring '{config.early_stopping.monitor}' "
+              f"with patience={config.early_stopping.patience}")
 
     tokenizer = get_tokenizer(config)
     train_dl, val_dl = get_datasets(config, tokenizer)
@@ -197,7 +227,7 @@ def train(config_path: Path) -> None:
         )
 
         def log(msg):
-            batch_iterator.wirte(msg)
+            batch_iterator.write(msg)
 
         for idx, batch in batch_iterator:
             encoder_input = batch["encoder_input"].to(device)
@@ -238,8 +268,24 @@ def train(config_path: Path) -> None:
             tokenizer,
             config.seq_len,
             device,
-            log,
             global_step,
             writer,
         )
-        ckpts.save(model, optimizer, global_step, epoch, metrics, 'bleu')
+
+        # Save checkpoint (with automatic top-k pruning if configured)
+        ckpts.save(model, optimizer, global_step, epoch, metrics, 'comet')
+
+        # Check early stopping if enabled
+        if early_stopping is not None:
+            monitor_metric = metrics.get(config.early_stopping.monitor)
+            if monitor_metric is not None:
+                early_stopping(monitor_metric)
+                if early_stopping.early_stop:
+                    print(f"\n{'='*80}")
+                    print(f"Early stopping triggered at epoch {epoch + 1}")
+                    print(f"Best {config.early_stopping.monitor}: {early_stopping.best_score:.6f}")
+                    print(f"{'='*80}\n")
+                    break
+            else:
+                print(f"Warning: Monitored metric '{config.early_stopping.monitor}' "
+                      f"not found in metrics: {list(metrics.keys())}")

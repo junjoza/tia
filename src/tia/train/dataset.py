@@ -59,7 +59,7 @@ class BilingualDataset(Dataset):
         pad_token: Padding token
         lang_tokens: Dictionary mapping language codes to language tokens (e.g., {'en': '<EN>', 'es': '<ES>'})
     """
-    
+
     def __init__(
         self,
         df: DataFrame,
@@ -84,10 +84,10 @@ class BilingualDataset(Dataset):
 
     def __getitem__(self, idx) -> dict[str, torch.Tensor | str]:
         """Get tokenized encoder-decoder pair with masks.
-        
+
         Args:
             idx: Index of item in dataset
-            
+
         Returns:
             Dictionary with encoder_input, decoder_input, masks, labels, and metadata
         """
@@ -126,13 +126,13 @@ class BilingualDataset(Dataset):
             dim=0,
         )
 
-        label = torch.cat(
-            [
-                torch.tensor(decoder.input_ids, dtype=torch.int64),
-                torch.tensor([self.tokenizer.convert_tokens_to_ids(self.eos_token)]),
-            ],
-            dim=0,
-        )
+        label = self.tokenizer(
+            f"{y_str}{self.eos_token}",
+            max_length=self.seq_len,
+            padding="max_length",
+            truncation=True,
+            return_tensors="pt",
+        ).input_ids[0]
 
         assert encoder_inputs.size(0) == self.seq_len
         assert decoder_inputs.size(0) == self.seq_len
@@ -145,7 +145,10 @@ class BilingualDataset(Dataset):
         return {
             "encoder_input": encoder_inputs,
             "decoder_input": decoder_inputs,
-            "encoder_mask": torch.tensor(encoder.attention_mask).unsqueeze(0).unsqueeze(0).int(),
+            "encoder_mask": torch.tensor(encoder.attention_mask)
+            .unsqueeze(0)
+            .unsqueeze(0)
+            .int(),
             "decoder_mask": (decoder_inputs != pad_token).unsqueeze(0).int()
             & causal_mask(decoder_inputs.size(0)),
             "label": label,

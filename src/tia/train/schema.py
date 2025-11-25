@@ -30,7 +30,7 @@ Example:
     >>> config = Config.model_validate_json(config_json)
 """
 
-from typing import Literal
+from typing import Literal, Self
 
 from pydantic import BaseModel
 
@@ -39,6 +39,15 @@ class HyperParams(BaseModel):
     d_ff: int = 2048,
     n_layers: int = 6,
     n_heads: int = 8,
+
+def __eq__(self, other: Self) -> bool:
+    """Check if hyperparameters are equal."""
+    if not isinstance(other, HyperParams):
+        return False
+    return (self.d_model == other.d_model and
+            self.d_ff == other.d_ff and
+            self.d_layers == other.d_layers and
+            self.n_heads == other.n_heads)
 
 class BaseConfigModel(BaseModel):
     """Base configuration for file paths and templates.

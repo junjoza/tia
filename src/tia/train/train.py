@@ -101,6 +101,7 @@ class Trainer:
             self.config.model.template,
             max_checkpoints=self.config.model.max_checkpoints,
             higher_is_better=self.config.model.higher_is_better,
+            current_hyperparams=self.config.model.hyperparams,
         )
         model_file = self.ckpt_mng.load("latest")
 
@@ -120,7 +121,7 @@ class Trainer:
 
         self.tokenizer = get_tokenizer(self.config)
         self.train_dl, self.val_dl = get_datasets(
-            self.config, self.tokenizer, samples=500
+            self.config, self.tokenizer, samples=None
         )
 
         self.model = build_transformer(
@@ -196,8 +197,8 @@ class Trainer:
 
     def epoch_training(self, epoch: int) -> None:
         self.model.train()
-        avg_train_loss = self.teacher_forcing(epoch, self.train_dl, is_training=True)
-        self.writer.add_scalar("train/avg_loss", avg_train_loss, epoch)
+        loss = self.teacher_forcing(epoch, self.train_dl, is_training=True)
+        self.writer.add_scalar("train/loss", loss, epoch)
         self.writer.flush()
 
     def teacher_forcing(
@@ -253,7 +254,7 @@ class Trainer:
 
         # Validation Loss
         with torch.no_grad():
-            avg_validation_loss = self.teacher_forcing(
+            loss = self.teacher_forcing(
                 epoch, self.val_dl, is_training=False
             )
 
@@ -265,9 +266,9 @@ class Trainer:
         score_metrics = {
             name: metric.compute().item() for name, metric in metrics.items()
         }
+        score_metrics['loss'] = loss
 
         # Dump Score metrics
-        self.writer.add_scalar("validation/avg_loss", avg_validation_loss, epoch)
         for name, score in score_metrics.items():
             self.writer.add_scalar(f"validation/{name}", score, epoch)
         self.writer.flush()

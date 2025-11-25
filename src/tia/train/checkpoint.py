@@ -11,6 +11,8 @@ from pathlib import Path
 from string import Template
 from typing import Optional
 
+from .schema import HyperParams
+
 import torch
 
 DATA_FORMAT = "%Y%m%d%H%M%S"
@@ -118,6 +120,7 @@ class CheckPoint:
     metric: str
     score: float
     date: datetime
+    hyperparams: Optional[HyperParams] = None
 
 
 class CheckpointManager:
@@ -132,11 +135,14 @@ class CheckpointManager:
         primary_key: Primary metric name for checkpoint naming
         max_checkpoints: Maximum number of checkpoints to keep (None = unlimited)
         higher_is_better: Whether higher metric values are better for top-k selection
+        current_hyperparams: Current hyperparameters to filter checkpoints by
 
     Example:
         >>> # Keep only top 5 checkpoints based on BLEU score (higher is better)
+        >>> hyperparams = HyperParams(d_model=512, d_ff=2048, d_layers=6, n_heads=8)
         >>> ckpts = CheckpointManager("./models", "model_{date}_{epoch}_{metric}.json",
-        ...                          primary_key="bleu", max_checkpoints=5, higher_is_better=True)
+        ...                          primary_key="bleu", max_checkpoints=5, 
+        ...                          higher_is_better=True, current_hyperparams=hyperparams)
     """
 
     def __init__(
@@ -146,12 +152,14 @@ class CheckpointManager:
         primary_key: Optional[str] = None,
         max_checkpoints: Optional[int] = None,
         higher_is_better: bool = True,
+        current_hyperparams: Optional[HyperParams] = None,
     ):
         self.model_dir = Path(model_dir)
         self.template = Template(template)
         self.primary_metric = primary_key
         self.max_checkpoints = max_checkpoints
         self.higher_is_better = higher_is_better
+        self.current_hyperparams = current_hyperparams
         self.__checkpoints = self.__scan_checkpoints()
 
         self.model_dir.mkdir(parents=True, exist_ok=True)
@@ -176,19 +184,36 @@ class CheckpointManager:
             if not match:
                 continue
 
+            # Load checkpoint to extract hyperparameters
+            try:
+                checkpoint_data = torch.load(file, map_location='cpu')
+            except Exception as e:
+                print(f"Warning: Could not load checkpoint {file}: {e}")
+                continue
+
             date = datetime.strptime(match.group(1), DATA_FORMAT)
             epoch = int(match.group(2))
             metric = match.group(3)
 
             metric_name, metric_score = metric.split("_")
             score = float(metric_score)
+            
+            # Extract hyperparameters from checkpoint
+            hyperparams = None
+            if 'hyperparams' in checkpoint_data:
+                hyperparams = HyperParams.model_validate_json(checkpoint_data['hyperparams'])
+            
+            # Only include checkpoints with matching hyperparameters if current_hyperparams is set
+            if self.current_hyperparams is not None and hyperparams != self.current_hyperparams:
+                continue
 
             checkpoint = CheckPoint(
                 name=file.name,
                 epoch=epoch,
                 metric=metric_name,
                 score=score,
-                date=date
+                date=date,
+                hyperparams=hyperparams
             )
             checkpoints[file] = checkpoint
 
@@ -334,7 +359,7 @@ class CheckpointManager:
     def save(
         self,
         model,
-        optimzier,
+        optimizer,
         global_step,
         epoch: int,
         metrics: dict[str, float],
@@ -347,7 +372,7 @@ class CheckpointManager:
 
         Args:
             model: PyTorch model to save
-            optimzier: Optimizer state to save
+            optimizer: Optimizer state to save
             global_step: Global training step counter
             epoch: Current epoch number
             metrics: Dictionary of metric names and values
@@ -368,16 +393,21 @@ class CheckpointManager:
             raise ValueError(f"Metric {primary_key} not found in {metrics}")
 
         ckpt_path = self.__get_path(epoch, metrics[self.primary_metric])
-        torch.save(
-            {
-                "epoch": epoch,
-                "model_state_dict": model.state_dict(),
-                "optimizer_state_dict": optimzier.state_dict(),
-                "global_step": global_step,
-                "metrics": metrics,
-            },
-            ckpt_path,
-        )
+        
+        # Prepare checkpoint data including hyperparameters
+        checkpoint_data = {
+            "epoch": epoch,
+            "model_state_dict": model.state_dict(),
+            "optimizer_state_dict": optimizer.state_dict(),
+            "global_step": global_step,
+            "metrics": metrics,
+        }
+        
+        # Add hyperparameters if available
+        if self.current_hyperparams is not None:
+            checkpoint_data["hyperparams"] = self.current_hyperparams.dict()
+
+        torch.save(checkpoint_data, ckpt_path)
 
         # Add checkpoint to internal dictionary
         checkpoint = CheckPoint(
@@ -385,7 +415,8 @@ class CheckpointManager:
             epoch=epoch,
             metric=self.primary_metric,
             score=metrics[self.primary_metric],
-            date=datetime.now()
+            date=datetime.now(),
+            hyperparams=self.current_hyperparams
         )
         self.__checkpoints[ckpt_path] = checkpoint
 
@@ -406,3 +437,12 @@ class CheckpointManager:
                     self.remove(worst_path.name)
 
         return ckpt_path
+
+    def set_hyperparams(self, hyperparams: HyperParams) -> None:
+        """Update current hyperparameters and rescan checkpoints.
+        
+        Args:
+            hyperparams: New hyperparameters to filter checkpoints by
+        """
+        self.current_hyperparams = hyperparams
+        self.__checkpoints = self.__scan_checkpoints()

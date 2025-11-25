@@ -1,3 +1,4 @@
+from tia.train.train import Trainer
 import argparse
 import os
 from logging import Logger
@@ -6,7 +7,7 @@ from pathlib import Path
 from tia.logger import get_logger
 from tia.pipes import PipelineController
 from tia.tokenizer import build_mt_tokenizer, train_mt_tokeniers, SUPPORTED_LANG
-from tia.train.train import train as train_model
+from tia.train.train import Trainer
 
 os.environ["TOKENIZERS_PARALLELISM"] = "true"
 
@@ -111,4 +112,5 @@ def train() -> None:
     parser.add_argument('config', type=str, help="Configuration parameters")
     args = parser.parse_args()
 
-    train_model(Path(args.config))
+    trainer = Trainer(Path(args.config))
+    trainer.run()

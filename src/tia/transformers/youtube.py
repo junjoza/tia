@@ -59,13 +59,15 @@ import torch.nn as nn
 
 class LayerNormalization(nn.Module):
     """Layer normalization with learnable parameters.
-    
+
     Args:
         features: Number of features (embedding dimension)
         eps: Small constant for numerical stability
     """
-    
-    def __init__(self, features: int, eps: float = 10**-6, device=torch.device('cpu')) -> None:
+
+    def __init__(
+        self, features: int, eps: float = 10**-6, device=torch.device("cpu")
+    ) -> None:
         super().__init__()
         self.eps = eps
         self.alpha = nn.Parameter(
@@ -87,22 +89,18 @@ class LayerNormalization(nn.Module):
 
 class FeedForwardBlock(nn.Module):
     """Position-wise feed-forward network.
-    
+
     Args:
         d_model: Model embedding dimension
         d_ff: Feed-forward hidden dimension
         dropout: Dropout probability
     """
-    
+
     def __init__(self, d_model: int, d_ff: int, dropout: float, device) -> None:
         super().__init__()
-        self.linear_1 = nn.Linear(
-            d_model, d_ff, device=device
-        )  # w1 and b1
+        self.linear_1 = nn.Linear(d_model, d_ff, device=device)  # w1 and b1
         self.dropout = nn.Dropout(dropout)
-        self.linear_2 = nn.Linear(
-            d_ff, d_model, device=device
-        )  # w2 and b2
+        self.linear_2 = nn.Linear(d_ff, d_model, device=device)  # w2 and b2
 
     def forward(self, x):
         # (batch, seq_len, d_model) --> (batch, seq_len, d_ff) --> (batch, seq_len, d_model)
@@ -111,12 +109,12 @@ class FeedForwardBlock(nn.Module):
 
 class InputEmbeddings(nn.Module):
     """Token embedding layer with scaled embeddings.
-    
+
     Args:
         d_model: Embedding dimension
         vocab_size: Vocabulary size
     """
-    
+
     def __init__(self, d_model: int, vocab_size: int, device) -> None:
         super().__init__()
         self.d_model = d_model
@@ -131,13 +129,13 @@ class InputEmbeddings(nn.Module):
 
 class PositionalEncoding(nn.Module):
     """Positional encoding using sine and cosine functions.
-    
+
     Args:
         d_model: Model embedding dimension
         seq_len: Maximum sequence length
         dropout: Dropout probability
     """
-    
+
     def __init__(self, d_model: int, seq_len: int, dropout: float, device) -> None:
         super().__init__()
         self.d_model = d_model
@@ -175,12 +173,12 @@ class PositionalEncoding(nn.Module):
 
 class ResidualConnection(nn.Module):
     """Residual connection with layer normalization.
-    
+
     Args:
         features: Number of features
         dropout: Dropout probability
     """
-    
+
     def __init__(self, features: int, dropout: float) -> None:
         super().__init__()
         self.dropout = nn.Dropout(dropout)
@@ -192,13 +190,13 @@ class ResidualConnection(nn.Module):
 
 class MultiHeadAttentionBlock(nn.Module):
     """Multi-head attention mechanism.
-    
+
     Args:
         d_model: Model embedding dimension
         h: Number of attention heads
         dropout: Dropout probability
     """
-    
+
     def __init__(self, d_model: int, h: int, dropout: float, device) -> None:
         super().__init__()
         self.d_model = d_model  # Embedding vector size
@@ -207,31 +205,23 @@ class MultiHeadAttentionBlock(nn.Module):
         assert d_model % h == 0, "d_model is not divisible by h"
 
         self.d_k = d_model // h  # Dimension of vector seen by each head
-        self.w_q = nn.Linear(
-            d_model, d_model, bias=False, device=device
-        )  # Wq
-        self.w_k = nn.Linear(
-            d_model, d_model, bias=False, device=device
-        )  # Wk
-        self.w_v = nn.Linear(
-            d_model, d_model, bias=False, device=device
-        )  # Wv
-        self.w_o = nn.Linear(
-            d_model, d_model, bias=False, device=device
-        )  # Wo
+        self.w_q = nn.Linear(d_model, d_model, bias=False, device=device)  # Wq
+        self.w_k = nn.Linear(d_model, d_model, bias=False, device=device)  # Wk
+        self.w_v = nn.Linear(d_model, d_model, bias=False, device=device)  # Wv
+        self.w_o = nn.Linear(d_model, d_model, bias=False, device=device)  # Wo
         self.dropout = nn.Dropout(dropout)
 
     @staticmethod
     def attention(query, key, value, mask, dropout: nn.Dropout):
         """Compute scaled dot-product attention.
-        
+
         Args:
             query: Query tensor
             key: Key tensor
             value: Value tensor
             mask: Attention mask
             dropout: Dropout layer
-            
+
         Returns:
             Tuple of (attention_output, attention_scores)
         """
@@ -281,14 +271,14 @@ class MultiHeadAttentionBlock(nn.Module):
 
 class EncoderBlock(nn.Module):
     """Single encoder block with self-attention and feed-forward layers.
-    
+
     Args:
         features: Number of features
         self_attention_block: Multi-head self-attention block
         feed_forward_block: Feed-forward block
         dropout: Dropout probability
     """
-    
+
     def __init__(
         self,
         features: int,
@@ -313,12 +303,12 @@ class EncoderBlock(nn.Module):
 
 class Encoder(nn.Module):
     """Stack of encoder blocks.
-    
+
     Args:
         features: Number of features
         layers: ModuleList of encoder blocks
     """
-    
+
     def __init__(self, features: int, layers: nn.ModuleList) -> None:
         super().__init__()
         self.layers = layers
@@ -332,7 +322,7 @@ class Encoder(nn.Module):
 
 class DecoderBlock(nn.Module):
     """Single decoder block with self-attention, cross-attention, and feed-forward.
-    
+
     Args:
         features: Number of features
         self_attention_block: Multi-head self-attention block
@@ -340,7 +330,7 @@ class DecoderBlock(nn.Module):
         feed_forward_block: Feed-forward block
         dropout: Dropout probability
     """
-    
+
     def __init__(
         self,
         features: int,
@@ -373,12 +363,12 @@ class DecoderBlock(nn.Module):
 
 class Decoder(nn.Module):
     """Stack of decoder blocks.
-    
+
     Args:
         features: Number of features
         layers: ModuleList of decoder blocks
     """
-    
+
     def __init__(self, features: int, layers: nn.ModuleList) -> None:
         super().__init__()
         self.layers = layers
@@ -392,12 +382,12 @@ class Decoder(nn.Module):
 
 class ProjectionLayer(nn.Module):
     """Linear projection layer to vocabulary space.
-    
+
     Args:
         d_model: Model embedding dimension
         vocab_size: Vocabulary size
     """
-    
+
     def __init__(self, d_model, vocab_size, device) -> None:
         super().__init__()
         self.proj = nn.Linear(d_model, vocab_size, device=device)
@@ -409,7 +399,7 @@ class ProjectionLayer(nn.Module):
 
 class Transformer(nn.Module):
     """Complete transformer model (encoder-decoder architecture).
-    
+
     Args:
         encoder: Encoder module
         decoder: Decoder module
@@ -417,7 +407,7 @@ class Transformer(nn.Module):
         pos_enc: Positional encoding
         projection_layer: Output projection layer
     """
-    
+
     def __init__(
         self,
         encoder: Encoder,
@@ -435,11 +425,11 @@ class Transformer(nn.Module):
 
     def encode(self, src, src_mask):
         """Encode source sequence.
-        
+
         Args:
             src: Source token IDs
             src_mask: Source attention mask
-            
+
         Returns:
             Encoded representations
         """
@@ -456,13 +446,13 @@ class Transformer(nn.Module):
         tgt_mask: torch.Tensor,
     ):
         """Decode target sequence given encoder output.
-        
+
         Args:
             encoder_output: Encoder output representations
             src_mask: Source attention mask
             tgt: Target token IDs
             tgt_mask: Target attention mask
-            
+
         Returns:
             Decoded representations
         """
@@ -473,15 +463,29 @@ class Transformer(nn.Module):
 
     def project(self, x):
         """Project decoder output to vocabulary space.
-        
+
         Args:
             x: Decoder output
-            
+
         Returns:
             Logits over vocabulary
         """
         # (batch, seq_len, vocab_size)
         return self.projection_layer(x)
+
+    def forward(
+        self,
+        encoder_input: torch.Tensor,
+        decoder_input: torch.Tensor,
+        encoder_mask: torch.Tensor,
+        decoder_mask: torch.Tensor,
+    ):
+        # Run the tensors through the encoder, decoder and theprojection layer
+        encoder_output = self.encode(encoder_input, encoder_mask)
+        decoder_output = self.decode(
+            encoder_output, encoder_mask, decoder_input, decoder_mask
+        )
+        return self.project(decoder_output)
 
 
 def build_transformer(
@@ -492,10 +496,10 @@ def build_transformer(
     h: int = 8,
     dropout: float = 0.1,
     d_ff: int = 2048,
-    device = torch.device('cpu')
+    device=torch.device("cpu"),
 ) -> Transformer:
     """Build complete transformer model with Xavier initialization.
-    
+
     Args:
         vocab_size: Vocabulary size
         seq_len: Maximum sequence length
@@ -504,7 +508,7 @@ def build_transformer(
         h: Number of attention heads (default: 8)
         dropout: Dropout probability (default: 0.1)
         d_ff: Feed-forward hidden dimension (default: 2048)
-        
+
     Returns:
         Initialized transformer model
     """
@@ -517,7 +521,9 @@ def build_transformer(
     # Create the encoder blocks
     encoder_blocks = []
     for _ in range(N):
-        encoder_self_attention_block = MultiHeadAttentionBlock(d_model, h, dropout, device=device)
+        encoder_self_attention_block = MultiHeadAttentionBlock(
+            d_model, h, dropout, device=device
+        )
         feed_forward_block = FeedForwardBlock(d_model, d_ff, dropout, device=device)
         encoder_block = EncoderBlock(
             d_model, encoder_self_attention_block, feed_forward_block, dropout
@@ -527,8 +533,12 @@ def build_transformer(
     # Create the decoder blocks
     decoder_blocks = []
     for _ in range(N):
-        decoder_self_attention_block = MultiHeadAttentionBlock(d_model, h, dropout, device=device)
-        decoder_cross_attention_block = MultiHeadAttentionBlock(d_model, h, dropout, device=device)
+        decoder_self_attention_block = MultiHeadAttentionBlock(
+            d_model, h, dropout, device=device
+        )
+        decoder_cross_attention_block = MultiHeadAttentionBlock(
+            d_model, h, dropout, device=device
+        )
         feed_forward_block = FeedForwardBlock(d_model, d_ff, dropout, device)
         decoder_block = DecoderBlock(
             d_model,
@@ -547,9 +557,7 @@ def build_transformer(
     projection_layer = ProjectionLayer(d_model, vocab_size, device=device)
 
     # Create the transformer
-    transformer = Transformer(
-        encoder, decoder, src_embed, src_pos, projection_layer
-    )
+    transformer = Transformer(encoder, decoder, src_embed, src_pos, projection_layer)
 
     # Initialize the parameters
     for p in transformer.parameters():

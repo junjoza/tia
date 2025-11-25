@@ -27,12 +27,12 @@ Example:
     >>> train(config_path)
 """
 
-from tokenizers import Tokenizer
 import os
 from pathlib import Path
 
 import torch
 import torch.nn as nn
+from tokenizers import Tokenizer
 from torch.utils.tensorboard import SummaryWriter
 from tqdm import tqdm
 
@@ -82,7 +82,7 @@ def run_validation(
     source_texts = []
     expected = []
     predicted = []
-    eos_id = tokenizer.convert_tokens_to_ids('<EOS>')
+    eos_id = tokenizer.convert_tokens_to_ids("<EOS>")
 
     try:
         # get the console window width
@@ -118,7 +118,9 @@ def run_validation(
             for b in range(encoder_input.size(0)):
                 source_text = batch["src_text"][b]
                 target_text = batch["tgt_text"][b]
-                model_out_text = tokenizer.decode(model_out[b], skip_special_tokens=True)
+                model_out_text = tokenizer.decode(
+                    model_out[b], skip_special_tokens=True
+                )
 
                 source_texts.append(source_text)
                 expected.append(target_text)
@@ -134,7 +136,7 @@ def run_validation(
     return get_metrics(writer, source_texts, expected, predicted, global_step)
 
 
-def train(config_path: Path) -> None:
+class Trainer:
     """Main training function for transformer model with early stopping and top-k checkpoints.
 
     Orchestrates the complete training pipeline including:
@@ -174,119 +176,137 @@ def train(config_path: Path) -> None:
         - Configure early_stopping.patience for number of epochs to wait
         - Set early_stopping.monitor to track specific metric ('bleu', 'cer', 'wer')
     """
-    device = get_device()
-    config = Config.model_validate_json(config_path.read_bytes())
 
-    # Initialize checkpoint manager with top-k configuration
-    ckpts = CheckpointManager(
-        config.model.path,
-        config.model.template,
-        max_checkpoints=config.model.max_checkpoints,
-        higher_is_better=config.model.higher_is_better,
-    )
-    model_file = ckpts.load("latest")
-
-    # Initialize early stopping if enabled
-    early_stopping = None
-    if config.early_stopping.enabled:
-        early_stopping = EarlyStopping(
-            patience=config.early_stopping.patience,
-            min_delta=config.early_stopping.min_delta,
-            higher_is_better=config.early_stopping.higher_is_better,
-            verbose=config.early_stopping.verbose,
+    def __init__(self, config_path: Path) -> None:
+        self.device = get_device()
+        self.config = Config.model_validate_json(config_path.read_bytes())
+        self.ckpt_mng = CheckpointManager(
+            self.config.model.path,
+            self.config.model.template,
+            max_checkpoints=self.config.model.max_checkpoints,
+            higher_is_better=self.config.model.higher_is_better,
         )
-        print(f"\nEarly stopping enabled: monitoring '{config.early_stopping.monitor}' "
-              f"with patience={config.early_stopping.patience}")
+        model_file = self.ckpt_mng.load("latest")
 
-    tokenizer = get_tokenizer(config)
-    train_dl, val_dl = get_datasets(config, tokenizer)
-
-    model = build_transformer(config.vocab_size, config.seq_len, config.d_model, device=device)
-    optimizer = torch.optim.Adam(model.parameters(), lr=config.lr, eps=1e-9)
-    model = model.to(device)
-
-    initial_epoch, global_step = model_preload(model, optimizer, model_file)
-
-    metrics_path = Path(config.metrics.path)
-    metrics_path.mkdir(parents=True, exist_ok=True)
-    writer = SummaryWriter(config.metrics.path)
-
-    loss_fn = nn.CrossEntropyLoss(
-        ignore_index=tokenizer.convert_tokens_to_ids(
-            config.tokenizer.special_tokens.pad_token
-        ),
-        label_smoothing=0.1,
-    ).to(device)
-
-    for epoch in range(initial_epoch, config.num_epochs):
-        model.train()
-        batch_iterator = tqdm(
-            enumerate(train_dl),
-            desc=f"Epoch {epoch + 1:03d}/{config.num_epochs}",
-            total=len(train_dl),
-        )
-
-        def log(msg):
-            batch_iterator.write(msg)
-
-        for idx, batch in batch_iterator:
-            encoder_input = batch["encoder_input"].to(device)
-            decoder_input = batch["decoder_input"].to(device)
-            encoder_mask = batch["encoder_mask"].to(device)
-            decoder_mask = batch["decoder_mask"].to(device)
-
-            # Run the tensors through the encoder, decoder and theprojection layer
-            encoder_output = model.encode(encoder_input, encoder_mask)
-            decoder_output = model.decode(
-                encoder_output, encoder_mask, decoder_input, decoder_mask
+        # Initialize early stopping if enabled
+        self.early_stopping = None
+        if self.config.early_stopping.enabled:
+            self.early_stopping = EarlyStopping(
+                patience=self.config.early_stopping.patience,
+                min_delta=self.config.early_stopping.min_delta,
+                higher_is_better=self.config.early_stopping.higher_is_better,
+                verbose=self.config.early_stopping.verbose,
             )
-            proj_output = model.project(decoder_output)
+            print(
+                f"\nEarly stopping enabled: monitoring '{self.config.early_stopping.monitor}' "
+                f"with patience={self.config.early_stopping.patience}"
+            )
 
-            # Compare the output with the label
-            label = batch["label"].to(device)
+        self.tokenizer = get_tokenizer(self.config)
+        self.train_dl, self.val_dl = get_datasets(self.config, self.tokenizer)
+
+        self.model = build_transformer(
+            self.config.vocab_size,
+            self.config.seq_len,
+            self.config.d_model,
+            device=self.device,
+        )
+        self.optimizer = torch.optim.Adam(
+            self.model.parameters(), lr=self.config.lr, eps=1e-9
+        )
+        self.model = self.model.to(self.device)
+
+        self.initial_epoch, self.global_step = model_preload(
+            self.model, self.optimizer, model_file
+        )
+
+        metrics_path = Path(self.config.metrics.path)
+        metrics_path.mkdir(parents=True, exist_ok=True)
+        self.writer = SummaryWriter(self.config.metrics.path)
+
+        self.loss_fn = nn.CrossEntropyLoss(
+            ignore_index=self.tokenizer.convert_tokens_to_ids(
+                self.config.tokenizer.special_tokens.pad_token
+            ),
+            label_smoothing=0.1,
+        ).to(self.device)
+
+    def run(self) -> None:
+        for epoch in range(self.initial_epoch, self.config.num_epochs):
+            self.train_epoch(epoch)
+            metrics = run_validation(
+                self.model,
+                self.val_dl,
+                self.tokenizer,
+                self.config.seq_len,
+                self.device,
+                self.global_step,
+                self.writer,
+                num_examples=5,
+            )
+
+            # Save checkpoint (with automatic top-k pruning if configured)
+            self.ckpt_mng.save(
+                self.model,
+                self.optimizer,
+                self.global_step,
+                epoch,
+                metrics,
+                "sacrebleu",
+            )
+
+            # Check early stopping if enabled
+            if self.early_stopping is not None:
+                monitor_metric = metrics.get(self.config.early_stopping.monitor)
+                if monitor_metric is not None:
+                    self.early_stopping(monitor_metric)
+                    if self.early_stopping.early_stop:
+                        print(f"\n{'=' * 80}")
+                        print(f"Early stopping triggered at epoch {epoch + 1}")
+                        print(
+                            f"Best {self.config.early_stopping.monitor}: {self.early_stopping.best_score:.6f}"
+                        )
+                        print(f"{'=' * 80}\n")
+                        break
+                else:
+                    print(
+                        f"Warning: Monitored metric '{self.config.early_stopping.monitor}' "
+                        f"not found in metrics: {list(metrics.keys())}"
+                    )
+
+    def train_epoch(self, epoch: int) -> None:
+        self.model.train()
+        batch_iterator = tqdm(
+            enumerate(self.train_dl),
+            desc=f"Epoch {epoch + 1:03d}/{self.config.num_epochs:03d}",
+            total=len(self.train_dl),
+        )
+        for idx, batch in batch_iterator:
+            encoder_input = batch["encoder_input"].to(self.device)
+            decoder_input = batch["decoder_input"].to(self.device)
+            encoder_mask = batch["encoder_mask"].to(self.device)
+            decoder_mask = batch["decoder_mask"].to(self.device)
+            label = batch["label"].to(self.device)
+
+            proj_output = self.model(
+                encoder_input, decoder_input, encoder_mask, decoder_mask
+            )
 
             # Compute the output with the label
-            loss = loss_fn(proj_output.view(-1, tokenizer.vocab_size), label.view(-1))
+            loss = self.loss_fn(
+                proj_output.view(-1, self.tokenizer.vocab_size), label.view(-1)
+            )
             batch_iterator.set_postfix({"loss": f"{loss.item():6.3f}"})
 
             # Log the loss
-            writer.add_scalar("train loss", loss.item(), global_step)
-            writer.flush()
+            self.writer.add_scalar("train loss", loss.item(), self.global_step)
+            self.writer.flush()
 
             # Backpropagate the loss
             loss.backward()
 
             # Update the weights
-            optimizer.step()
-            optimizer.zero_grad(set_to_none=True)
+            self.optimizer.step()
+            self.optimizer.zero_grad(set_to_none=True)
 
-            global_step += 1
-
-        metrics = run_validation(
-            model,
-            val_dl,
-            tokenizer,
-            config.seq_len,
-            device,
-            global_step,
-            writer,
-            num_examples=5
-        )
-
-        # Save checkpoint (with automatic top-k pruning if configured)
-        ckpts.save(model, optimizer, global_step, epoch, metrics, 'sacrebleu')
-
-        # Check early stopping if enabled
-        if early_stopping is not None:
-            monitor_metric = metrics.get(config.early_stopping.monitor)
-            if monitor_metric is not None:
-                early_stopping(monitor_metric)
-                if early_stopping.early_stop:
-                    print(f"\n{'='*80}")
-                    print(f"Early stopping triggered at epoch {epoch + 1}")
-                    print(f"Best {config.early_stopping.monitor}: {early_stopping.best_score:.6f}")
-                    print(f"{'='*80}\n")
-                    break
-            else:
-                print(f"Warning: Monitored metric '{config.early_stopping.monitor}' "
-                      f"not found in metrics: {list(metrics.keys())}")
+            self.global_step += 1

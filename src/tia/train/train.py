@@ -29,6 +29,7 @@ Example:
 
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 import torch
 import torch.nn as nn
@@ -121,7 +122,7 @@ class Trainer:
 
         self.tokenizer = get_tokenizer(self.config)
         self.train_dl, self.val_dl = get_datasets(
-            self.config, self.tokenizer, samples=None
+            self.config, self.tokenizer, samples=self.config.samples
         )
 
         self.model = build_transformer(
@@ -142,14 +143,12 @@ class Trainer:
         base = Path(self.config.metrics.path)
         sub_folder = self.config.metrics.template.format(
             date=datetime.now().strftime("%Y%m%d%H%M%S"),
-            hyperparams="-".join(
-                f"{param}_{value}"
-                for param, value in self.config.model.hyperparams.dict().items()
-            ),
+            experiment=self.config.metrics.experiment,
         )
         metrics_path = base / sub_folder
         metrics_path.mkdir(parents=True, exist_ok=True)
         self.writer = SummaryWriter(metrics_path)
+        self.writer.add_hparams(self.config.model.hyperparams.dict(), {})
 
         self.loss_fn = nn.CrossEntropyLoss(
             ignore_index=self.tokenizer.convert_tokens_to_ids(
@@ -165,6 +164,9 @@ class Trainer:
 
             # Validation
             metrics = self.epoch_validation(epoch)
+
+            if not metrics:
+                continue
 
             # Save checkpoint (with automatic top-k pruning if configured)
             self.ckpt_mng.save(
@@ -249,14 +251,15 @@ class Trainer:
 
         return accumulative_loss / loss_count
 
-    def epoch_validation(self, epoch: int) -> dict[str, float]:
+    def epoch_validation(self, epoch: int) -> Optional[dict[str, float]]:
         self.model.eval()
 
         # Validation Loss
         with torch.no_grad():
-            loss = self.teacher_forcing(
-                epoch, self.val_dl, is_training=False
-            )
+            loss = self.teacher_forcing(epoch, self.val_dl, is_training=False)
+
+        if epoch % self.config.val_window:
+            return None
 
         # Metrics
         with torch.no_grad():
@@ -266,7 +269,7 @@ class Trainer:
         score_metrics = {
             name: metric.compute().item() for name, metric in metrics.items()
         }
-        score_metrics['loss'] = loss
+        score_metrics["loss"] = loss
 
         # Dump Score metrics
         for name, score in score_metrics.items():

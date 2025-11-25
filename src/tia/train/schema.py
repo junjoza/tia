@@ -30,7 +30,7 @@ Example:
     >>> config = Config.model_validate_json(config_json)
 """
 
-from typing import Literal, Self
+from typing import Literal, Self, Optional
 
 from pydantic import BaseModel
 
@@ -114,6 +114,7 @@ class MetricsConfig(BaseModel):
 
     path: str
     template: str
+    experiment: str
 
 
 class EarlyStoppingConfig(BaseModel):
@@ -179,3 +180,5 @@ class Config(BaseModel):
     tokenizer: TokenizerConfig
     metrics: MetricsConfig
     early_stopping: EarlyStoppingConfig = EarlyStoppingConfig()
+    samples: Optional[int] = None
+    val_window: int

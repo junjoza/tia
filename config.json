@@ -2,7 +2,9 @@
   "vocab_size": 11514,
   "seq_len": 128,
   "batch_size": 16,
-  "num_epochs": 5,
+  "num_epochs": 10,
+  "samples": null,
+  "val_window": 3,
   "lr": 0.0001,
   "src": "en",
   "tgt": "es",
@@ -13,10 +15,10 @@
     "max_checkpoints": 5,
     "higher_is_better": true,
     "hyperparams": {
-      "d_model": 512,
-      "d_ff": 2048,
-      "n_layers": 6,
-      "n_heads": 8
+      "d_model": 128,
+      "d_ff": 512,
+      "n_layers": 3,
+      "n_heads": 2
     }
   },
   "preload": "best",
@@ -35,13 +37,14 @@
   },
   "metrics": {
     "path": "../tia_metrics",
-    "template": "{date}-{hyperparams}"
+    "template": "{experiment}-{date}",
+    "experiment": "tiny_transformer"
   },
   "early_stopping": {
     "enabled": true,
     "patience": 5,
     "min_delta": 0.0,
-    "monitor": "sacrebleu",
+    "monitor": "loss",
     "higher_is_better": true,
     "verbose": false
   }

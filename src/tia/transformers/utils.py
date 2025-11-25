@@ -40,9 +40,9 @@ def greedy_decode(
     model: Transformer,
     source: torch.Tensor,
     source_mask: torch.Tensor,
-    tokenizer: PreTrainedTokenizerFast,
     max_len: int,
     device: torch.device,
+    bos_id: str, eos_id: str, pad_id: str
 ) -> torch.Tensor:
     """Generate translation using greedy decoding strategy.
 
@@ -80,10 +80,6 @@ def greedy_decode(
         ...     translation = tokenizer.decode(output_ids.cpu().numpy())
     """
     batch_size = source.size(0)
-
-    bos_id = tokenizer.convert_tokens_to_ids("<BOS>")
-    eos_id = tokenizer.convert_tokens_to_ids("<EOS>")
-    pad_id = tokenizer.convert_tokens_to_ids("<PAD>")
 
     # Encode once
     encoder_output = model.encode(source, source_mask)

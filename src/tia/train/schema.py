@@ -34,6 +34,11 @@ from typing import Literal
 
 from pydantic import BaseModel
 
+class HyperParams(BaseModel):
+    d_model: int = 512,
+    d_ff: int = 2048,
+    n_layers: int = 6,
+    n_heads: int = 8,
 
 class BaseConfigModel(BaseModel):
     """Base configuration for file paths and templates.
@@ -51,6 +56,7 @@ class BaseConfigModel(BaseModel):
     corpus: str
     max_checkpoints: int | None = None
     higher_is_better: bool = True
+    hyperparams: HyperParams
 
 
 class SpecialTokens(BaseModel):
@@ -98,7 +104,7 @@ class MetricsConfig(BaseModel):
     """
 
     path: str
-    metrics: list[str]
+    template: str
 
 
 class EarlyStoppingConfig(BaseModel):
@@ -154,7 +160,6 @@ class Config(BaseModel):
     """
 
     vocab_size: int
-    d_model: int
     seq_len: int
     batch_size: int
     num_epochs: int

@@ -491,11 +491,12 @@ class Transformer(nn.Module):
 def build_transformer(
     vocab_size: int,
     seq_len: int,
+    *,
     d_model: int = 512,
-    N: int = 6,
-    h: int = 8,
-    dropout: float = 0.1,
     d_ff: int = 2048,
+    n_layers: int = 6,
+    n_heads: int = 8,
+    dropout: float = 0.1,
     device=torch.device("cpu"),
 ) -> Transformer:
     """Build complete transformer model with Xavier initialization.
@@ -520,9 +521,9 @@ def build_transformer(
 
     # Create the encoder blocks
     encoder_blocks = []
-    for _ in range(N):
+    for _ in range(n_layers):
         encoder_self_attention_block = MultiHeadAttentionBlock(
-            d_model, h, dropout, device=device
+            d_model, n_heads, dropout, device=device
         )
         feed_forward_block = FeedForwardBlock(d_model, d_ff, dropout, device=device)
         encoder_block = EncoderBlock(
@@ -532,12 +533,12 @@ def build_transformer(
 
     # Create the decoder blocks
     decoder_blocks = []
-    for _ in range(N):
+    for _ in range(n_layers):
         decoder_self_attention_block = MultiHeadAttentionBlock(
-            d_model, h, dropout, device=device
+            d_model, n_heads, dropout, device=device
         )
         decoder_cross_attention_block = MultiHeadAttentionBlock(
-            d_model, h, dropout, device=device
+            d_model, n_heads, dropout, device=device
         )
         feed_forward_block = FeedForwardBlock(d_model, d_ff, dropout, device)
         decoder_block = DecoderBlock(

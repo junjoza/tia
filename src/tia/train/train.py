@@ -27,13 +27,15 @@ Example:
     >>> train(config_path)
 """
 
-import os
+from datetime import datetime
 from pathlib import Path
 
 import torch
 import torch.nn as nn
-from tokenizers import Tokenizer
+import torchmetrics
+from torch.utils.data.dataloader import DataLoader
 from torch.utils.tensorboard import SummaryWriter
+from torchmetrics.metric import Metric
 from tqdm import tqdm
 
 from tia.transformers import greedy_decode
@@ -41,99 +43,13 @@ from tia.transformers.youtube import build_transformer
 
 from .checkpoint import CheckpointManager, EarlyStopping
 from .schema import Config
-from .utils import get_datasets, get_device, get_metrics, get_tokenizer, model_preload
-
-
-def run_validation(
-    model,
-    validation_ds,
-    tokenizer: Tokenizer,
-    max_len,
-    device,
-    global_step,
-    writer,
-    num_examples=2,
-) -> dict[str, float]:
-    """Run validation loop and compute translation quality metrics.
-
-    Performs greedy decoding on the validation set and computes character error
-    rate (CER), word error rate (WER), and BLEU score. Prints example translations
-    to console and logs all metrics to TensorBoard.
-
-    Args:
-        model: Trained transformer model in eval mode
-        validation_ds: Validation dataloader (batch size must be 1)
-        tokenizer: Tokenizer for decoding model outputs
-        max_len: Maximum sequence length for decoding
-        device: Torch device (cpu/cuda/mps)
-        global_step: Current global training step for logging
-        writer: TensorBoard SummaryWriter for metric logging
-        num_examples: Number of translation examples to print to console (default: 2)
-
-    Returns:
-        Dictionary with validation metrics: {'cer': float, 'wer': float, 'bleu': float}
-
-    Note:
-        The validation dataloader must have batch_size=1 for greedy decoding.
-    """
-    model.eval()
-    count = 0
-
-    source_texts = []
-    expected = []
-    predicted = []
-    eos_id = tokenizer.convert_tokens_to_ids("<EOS>")
-
-    try:
-        # get the console window width
-        console_width = os.get_terminal_size().columns
-    except:
-        # If we can't get the console width, use 80 as default
-        console_width = 80
-
-    with torch.no_grad():
-        batch_iter = tqdm(
-            validation_ds,
-            desc="Running validation loop",
-            position=1,
-            total=len(validation_ds),
-        )
-        for batch in batch_iter:
-            count += 1
-            encoder_input = batch["encoder_input"].to(device)  # (b, seq_len)
-            encoder_mask = batch["encoder_mask"].to(device)  # (b, 1, 1, seq_len)
-
-            model_out = greedy_decode(
-                model,
-                encoder_input,
-                encoder_mask,
-                tokenizer,
-                max_len,
-                device,
-            )
-
-            # model_out: [batch, T]
-            model_out = model_out.detach().cpu().numpy()
-
-            for b in range(encoder_input.size(0)):
-                source_text = batch["src_text"][b]
-                target_text = batch["tgt_text"][b]
-                model_out_text = tokenizer.decode(
-                    model_out[b], skip_special_tokens=True
-                )
-
-                source_texts.append(source_text)
-                expected.append(target_text)
-                predicted.append(model_out_text)
-
-                if count < num_examples:
-                    batch_iter.write("-" * console_width)
-                    batch_iter.write(f"{'SOURCE: ':>12}{source_text}")
-                    batch_iter.write(f"{'TARGET: ':>12}{target_text}")
-                    batch_iter.write(f"{'PREDICTED: ':>12}{model_out_text}")
-                count += 1
-
-    return get_metrics(writer, source_texts, expected, predicted, global_step)
+from .utils import (
+    get_console_width,
+    get_datasets,
+    get_device,
+    get_tokenizer,
+    model_preload,
+)
 
 
 class Trainer:
@@ -203,13 +119,15 @@ class Trainer:
             )
 
         self.tokenizer = get_tokenizer(self.config)
-        self.train_dl, self.val_dl = get_datasets(self.config, self.tokenizer)
+        self.train_dl, self.val_dl = get_datasets(
+            self.config, self.tokenizer, samples=500
+        )
 
         self.model = build_transformer(
             self.config.vocab_size,
             self.config.seq_len,
-            self.config.d_model,
             device=self.device,
+            **self.config.model.hyperparams.dict(),
         )
         self.optimizer = torch.optim.Adam(
             self.model.parameters(), lr=self.config.lr, eps=1e-9
@@ -220,9 +138,17 @@ class Trainer:
             self.model, self.optimizer, model_file
         )
 
-        metrics_path = Path(self.config.metrics.path)
+        base = Path(self.config.metrics.path)
+        sub_folder = self.config.metrics.template.format(
+            date=datetime.now().strftime("%Y%m%d%H%M%S"),
+            hyperparams="-".join(
+                f"{param}_{value}"
+                for param, value in self.config.model.hyperparams.dict().items()
+            ),
+        )
+        metrics_path = base / sub_folder
         metrics_path.mkdir(parents=True, exist_ok=True)
-        self.writer = SummaryWriter(self.config.metrics.path)
+        self.writer = SummaryWriter(metrics_path)
 
         self.loss_fn = nn.CrossEntropyLoss(
             ignore_index=self.tokenizer.convert_tokens_to_ids(
@@ -233,17 +159,11 @@ class Trainer:
 
     def run(self) -> None:
         for epoch in range(self.initial_epoch, self.config.num_epochs):
-            self.train_epoch(epoch)
-            metrics = run_validation(
-                self.model,
-                self.val_dl,
-                self.tokenizer,
-                self.config.seq_len,
-                self.device,
-                self.global_step,
-                self.writer,
-                num_examples=5,
-            )
+            # Training
+            self.epoch_training(epoch)
+
+            # Validation
+            metrics = self.epoch_validation(epoch)
 
             # Save checkpoint (with automatic top-k pruning if configured)
             self.ckpt_mng.save(
@@ -274,14 +194,24 @@ class Trainer:
                         f"not found in metrics: {list(metrics.keys())}"
                     )
 
-    def train_epoch(self, epoch: int) -> None:
+    def epoch_training(self, epoch: int) -> None:
         self.model.train()
-        batch_iterator = tqdm(
-            enumerate(self.train_dl),
-            desc=f"Epoch {epoch + 1:03d}/{self.config.num_epochs:03d}",
-            total=len(self.train_dl),
+        avg_train_loss = self.teacher_forcing(epoch, self.train_dl, is_training=True)
+        self.writer.add_scalar("train/avg_loss", avg_train_loss, epoch)
+        self.writer.flush()
+
+    def teacher_forcing(
+        self, epoch: int, dataloader: DataLoader, is_training: bool = True
+    ) -> float:
+        iterator = tqdm(
+            dataloader,
+            desc=f"Epoch {epoch + 1:03d}/{self.config.num_epochs}{' [Train]' if is_training else ' [Val]'}",
         )
-        for idx, batch in batch_iterator:
+        accumulative_loss = 0
+        loss_count = 0
+        tag = "train" if is_training else "validation"
+
+        for batch in iterator:
             encoder_input = batch["encoder_input"].to(self.device)
             decoder_input = batch["decoder_input"].to(self.device)
             encoder_mask = batch["encoder_mask"].to(self.device)
@@ -292,15 +222,20 @@ class Trainer:
                 encoder_input, decoder_input, encoder_mask, decoder_mask
             )
 
-            # Compute the output with the label
+            # Compute the loss
             loss = self.loss_fn(
                 proj_output.view(-1, self.tokenizer.vocab_size), label.view(-1)
             )
-            batch_iterator.set_postfix({"loss": f"{loss.item():6.3f}"})
 
-            # Log the loss
-            self.writer.add_scalar("train loss", loss.item(), self.global_step)
+            accumulative_loss += loss.item()
+            loss_count += 1
+
+            self.writer.add_scalar(f"{tag}/loss", loss.item(), self.global_step)
             self.writer.flush()
+
+            iterator.set_postfix({"loss": f"{loss.item():6.3f}"})
+            if not is_training:
+                continue
 
             # Backpropagate the loss
             loss.backward()
@@ -310,3 +245,125 @@ class Trainer:
             self.optimizer.zero_grad(set_to_none=True)
 
             self.global_step += 1
+
+        return accumulative_loss / loss_count
+
+    def epoch_validation(self, epoch: int) -> dict[str, float]:
+        self.model.eval()
+
+        # Validation Loss
+        with torch.no_grad():
+            avg_validation_loss = self.teacher_forcing(
+                epoch, self.val_dl, is_training=False
+            )
+
+        # Metrics
+        with torch.no_grad():
+            metrics, examples = self.generate_metrics()
+
+        # Compute Final Metrics
+        score_metrics = {
+            name: metric.compute().item() for name, metric in metrics.items()
+        }
+
+        # Dump Score metrics
+        self.writer.add_scalar("validation/avg_loss", avg_validation_loss, epoch)
+        for name, score in score_metrics.items():
+            self.writer.add_scalar(f"validation/{name}", score, epoch)
+        self.writer.flush()
+
+        # Dump Examples
+        console_width = get_console_width()
+        print(f"\n{' VALIDATION EXAMPLES ':=^{console_width}}")
+        for i, (src, ref, pred, talk_id) in enumerate(
+            zip(examples[0], examples[1], examples[2], examples[3])
+        ):
+            # Console output
+            print(f"\n{talk_id}. {'SOURCE: ':>12}{src}")
+            print(f"{talk_id}. {'TARGET: ':>12}{ref}")
+            print(f"{talk_id}. {'PREDICTED: ':>12}{pred}")
+
+            # TensorBoard logging (per epoch)
+            self.writer.add_text(f"examples/epoch_{epoch}/source_{i}", src, epoch)
+            self.writer.add_text(f"examples/epoch_{epoch}/reference_{i}", ref, epoch)
+            self.writer.add_text(f"examples/epoch_{epoch}/prediction_{i}", pred, epoch)
+
+        print(f"{'':=^{console_width}}\n")
+        self.writer.flush()
+
+        return score_metrics
+
+    def generate_metrics(
+        self, num_examples: int = 3
+    ) -> (dict[str, Metric], tuple[list, list, list, list]):
+        bos_token = self.config.tokenizer.special_tokens.bos_token
+        eos_token = self.config.tokenizer.special_tokens.eos_token
+        pad_token = self.config.tokenizer.special_tokens.pad_token
+
+        # Init Metrics
+        metrics = {
+            "bleu": torchmetrics.BLEUScore(),
+            "sacrebleu": torchmetrics.SacreBLEUScore(),
+            "wer": torchmetrics.WordErrorRate(),
+            "cer": torchmetrics.CharErrorRate(),
+        }
+
+        # Reset Metrics
+        for metric in metrics.values():
+            metric.reset()
+
+        example_sources = []
+        example_references = []
+        example_predictions = []
+        example_ids = []
+
+        # Main validation loop
+        iterator = tqdm(
+            self.val_dl,
+            desc="Getting Metrics [Val]",
+            total=len(self.val_dl),
+        )
+
+        for batch in iterator:
+            encoder_input = batch["encoder_input"].to(self.device)  # (b, seq_len)
+            encoder_mask = batch["encoder_mask"].to(self.device)  # (b, 1, 1, seq_len)
+            references = batch["tgt_text"]
+            ids = batch["talk_id"]
+
+            model_out = greedy_decode(
+                self.model,
+                encoder_input,
+                encoder_mask,
+                self.config.seq_len,
+                self.device,
+                self.tokenizer.convert_tokens_to_ids(bos_token),
+                self.tokenizer.convert_tokens_to_ids(eos_token),
+                self.tokenizer.convert_tokens_to_ids(pad_token),
+            )
+
+            predictions = []
+            for i in range(encoder_input.size(0)):
+                pred_tokens = model_out[i].cpu().numpy()
+                prediction = self.tokenizer.decode(
+                    pred_tokens, skip_special_tokens=True
+                )
+                predictions.append(prediction)
+
+            # Update metrics
+            for metric in metrics.values():
+                metric.update(predictions, references)
+
+            # Collect examples for logging (only first N)
+            if len(example_predictions) < num_examples:
+                take = min(num_examples - len(example_predictions), len(references))
+                for i in range(take):
+                    example_sources.append(batch["src_text"][i])
+                    example_references.append(references[i])
+                    example_predictions.append(predictions[i])
+                    example_ids.append(ids[i])
+        return metrics, (
+            example_sources,
+            example_references,
+            example_predictions,
+            example_ids,
+        )

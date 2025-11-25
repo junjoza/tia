@@ -19,6 +19,8 @@ Example Usage:
     >>> train_dl, val_dl = get_datasets(config, tokenizer)
 """
 
+from typing import Optional
+import os
 from pathlib import Path
 
 import pandas as pd
@@ -127,7 +129,9 @@ def gen_roundtrip(df: pd.DataFrame, src: str, tgt: str) -> pd.DataFrame:
     return pd.DataFrame(records)
 
 
-def get_datasets(config: Config, tokenizer: PreTrainedTokenizerFast) -> tuple[DataLoader, DataLoader]:
+def get_datasets(
+        config: Config, tokenizer: PreTrainedTokenizerFast, samples: Optional[int] = None 
+) -> tuple[DataLoader, DataLoader]:
     """Create training and validation dataloaders.
 
     Loads the corpus, performs train/validation split (90/10), generates bidirectional
@@ -169,6 +173,8 @@ def get_datasets(config: Config, tokenizer: PreTrainedTokenizerFast) -> tuple[Da
     seq_len = config.seq_len
 
     df = pd.read_csv(corpus, usecols=["talk_id", src, tgt]).dropna()
+    if samples:
+        df = df.iloc[:samples]
 
     train_df = df.sample(frac=0.9, random_state=42)
     val_df = df.drop(train_df.index)
@@ -248,12 +254,14 @@ def get_tokenizer(config: Config) -> PreTrainedTokenizerFast:
     filename = path / template
     print(f"Tokenizer filename: '{filename}'")
     print(f"kwargs: {t_config.special_tokens.dict()}")
-    tokenizer =  PreTrainedTokenizerFast(
+    tokenizer = PreTrainedTokenizerFast(
         tokenizer_file=str(filename), **t_config.special_tokens.dict()
     )
     print("Special tokens:")
     for name, token in t_config.special_tokens.dict().items():
-        print(f"name:{name} -> token:{token} -> id:{tokenizer.convert_tokens_to_ids(token)}")
+        print(
+            f"name:{name} -> token:{token} -> id:{tokenizer.convert_tokens_to_ids(token)}"
+        )
     return tokenizer
 
 
@@ -353,5 +361,15 @@ def get_metrics(writer, X: str, y, y_pred, global_step: int) -> dict[str, float]
         "cer": cer.item(),
         "wer": wer.item(),
         "bleu": bleu.item(),
-        "sacrebleu": sacrebleu.item()
+        "sacrebleu": sacrebleu.item(),
     }
+
+
+def get_console_width() -> int:
+    try:
+        # get the console window width
+        console_width = os.get_terminal_size().columns
+    except:
+        # If we can't get the console width, use 80 as default
+        console_width = 80
+    return console_width

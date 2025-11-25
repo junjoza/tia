@@ -27,7 +27,6 @@ import torchmetrics
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from transformers import PreTrainedTokenizerFast
-from comet import load_from_checkpoint
 
 from tia.transformers.youtube import Transformer
 
@@ -325,7 +324,7 @@ def get_metrics(writer, X: str, y, y_pred, global_step: int) -> dict[str, float]
         >>> print(f"BLEU: {metrics['bleu']:.4f}")
     """
     if not writer:
-        return {"cer": 999.0, "wer": 999.0, "bleu": 0.0, "comet": 0.0}
+        return {"cer": 999.0, "wer": 999.0, "bleu": 0.0}
 
     # Evaluate the character error rate
     # Compute the char error rate
@@ -343,34 +342,16 @@ def get_metrics(writer, X: str, y, y_pred, global_step: int) -> dict[str, float]
     bleu = metric(y_pred, y)
     writer.add_scalar("validation BLEU", bleu, global_step)
 
-    comet = load_from_checkpoint("Unbabel/wmt22-comet-da")
+    # Compute the BLEU metric
+    metric = torchmetrics.SacreBLEUScore()
+    sacrebleu = metric(y_pred, y)
+    writer.add_scalar("validation SacreBLEU", bleu, global_step)
 
-    # COMET expects a list of dicts:
-    data = [
-        {
-            "src": s,
-            "ref": t,      # reference
-            "mt": p,      # model output
-        }
-        for s, t, p in zip(X, y, y_pred)
-    ]
-
-    try:
-        comet_score = comet.predict(
-            predictions=data,
-            model="Unbabel/wmt22-comet-da"  # 3-argument COMET model
-        )["scores"][0]
-    except Exception as e:
-        print("⚠️ COMET failed:", e)
-        comet_score = 0.0
-
-    writer.add_scalar("validation comet_qe", comet_score, global_step)
     writer.flush()
 
     return {
         "cer": cer.item(),
         "wer": wer.item(),
         "bleu": bleu.item(),
-        "comet_qe": float(comet_score),
+        "sacrebleu": sacrebleu.item()
     }
-    return {"cer": cer.item(), "wer": wer.item(), "bleu": bleu.item()}

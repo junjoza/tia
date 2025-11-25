@@ -101,9 +101,6 @@ def run_validation(
             encoder_input = batch["encoder_input"].to(device)  # (b, seq_len)
             encoder_mask = batch["encoder_mask"].to(device)  # (b, 1, 1, seq_len)
 
-            # check that the batch size is 1
-            assert encoder_input.size(0) == 1, "Batch size must be 1 for validation"
-
             model_out = greedy_decode(
                 model,
                 encoder_input,
@@ -113,23 +110,24 @@ def run_validation(
                 device,
             )
 
-            source_text = batch["src_text"][0]
-            target_text = batch["tgt_text"][0]
-            model_out_text = tokenizer.decode(model_out.detach().cpu().numpy())
+            # model_out: [batch, T]
+            model_out = model_out.detach().cpu().numpy()
 
-            source_texts.append(source_text)
-            expected.append(target_text)
-            predicted.append(model_out_text)
+            for b in range(encoder_input.size(0)):
+                source_text = batch["src_text"][b]
+                target_text = batch["tgt_text"][b]
+                model_out_text = tokenizer.decode(model_out[b])
 
-            # Print the source, target and model output
-            batch_iter.write("-" * console_width)
-            batch_iter.write(f"{'SOURCE: ':>12}{source_text}")
-            batch_iter.write(f"{'TARGET: ':>12}{target_text}")
-            batch_iter.write(f"{'PREDICTED: ':>12}{model_out_text}")
+                source_texts.append(source_text)
+                expected.append(target_text)
+                predicted.append(model_out_text)
 
-            if count == num_examples:
-                batch_iter.write("-" * console_width)
-                break
+                if count < num_examples:
+                    batch_iter.write("-" * console_width)
+                    batch_iter.write(f"{'SOURCE: ':>12}{source_text}")
+                    batch_iter.write(f"{'TARGET: ':>12}{target_text}")
+                    batch_iter.write(f"{'PREDICTED: ':>12}{model_out_text}")
+                count += 1
 
     return get_metrics(writer, source_texts, expected, predicted, global_step)
 
@@ -201,7 +199,7 @@ def train(config_path: Path) -> None:
     tokenizer = get_tokenizer(config)
     train_dl, val_dl = get_datasets(config, tokenizer)
 
-    model = build_transformer(config.vocab_size, config.seq_len, config.d_model)
+    model = build_transformer(config.vocab_size, config.seq_len, config.d_model, device=device)
     optimizer = torch.optim.Adam(model.parameters(), lr=config.lr, eps=1e-9)
     model = model.to(device)
 
@@ -270,6 +268,7 @@ def train(config_path: Path) -> None:
             device,
             global_step,
             writer,
+            num_examples=5
         )
 
         # Save checkpoint (with automatic top-k pruning if configured)

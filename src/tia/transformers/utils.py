@@ -80,37 +80,42 @@ def greedy_decode(
         ...     output_ids = greedy_decode(model, source, mask, tokenizer, 256, device)
         ...     translation = tokenizer.decode(output_ids.cpu().numpy())
     """
+    batch_size = source.size(0)
+
     sos_idx = tokenizer.convert_tokens_to_ids("<BOS>")
     eos_idx = tokenizer.convert_tokens_to_ids("<EOS>")
 
-    # Precompute the encoder output and reuse it for every step
+    # Encode once
     encoder_output = model.encode(source, source_mask)
-    # Initialize the decoder input with the sos token
-    decoder_input = torch.empty(1, 1).fill_(sos_idx).type_as(source).to(device)
-    while True:
-        if decoder_input.size(1) == max_len:
-            break
 
-        # build mask for target
-        decoder_mask = (
-            causal_mask(decoder_input.size(1)).type_as(source_mask).to(device)
-        )
+    # Decoder input starts with BOS per example
+    decoder_input = torch.full(
+        (batch_size, 1),
+        sos_idx,
+        dtype=torch.long,
+        device=device,
+    )
 
-        # calculate output
-        out = model.decode(encoder_output, source_mask, decoder_input, decoder_mask)
+    # Track which sequences are done
+    finished = torch.zeros(batch_size, dtype=torch.bool, device=device)
 
-        # get next token
-        prob = model.project(out[:, -1])
-        _, next_word = torch.max(prob, dim=1)
+    for _ in range(max_len):
+        tgt_mask = causal_mask(decoder_input.size(1)).to(device)
+
+        out = model.decode(encoder_output, source_mask, decoder_input, tgt_mask)
+        logits = model.project(out[:, -1])       # [batch, vocab]
+        next_tokens = torch.argmax(logits, dim=1) # [batch]
+
+        # Append to sequence
         decoder_input = torch.cat(
-            [
-                decoder_input,
-                torch.empty(1, 1).type_as(source).fill_(next_word.item()).to(device),
-            ],
-            dim=1,
+            [decoder_input, next_tokens.unsqueeze(1)],
+            dim=1
         )
 
-        if next_word == eos_idx:
+        # Update finished sequences
+        finished |= (next_tokens == eos_idx)
+
+        if finished.all():
             break
 
-    return decoder_input.squeeze(0)
+    return decoder_input    # shape: [batch, T]

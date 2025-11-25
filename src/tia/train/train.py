@@ -27,6 +27,7 @@ Example:
     >>> train(config_path)
 """
 
+from tokenizers import Tokenizer
 import os
 from pathlib import Path
 
@@ -46,7 +47,7 @@ from .utils import get_datasets, get_device, get_metrics, get_tokenizer, model_p
 def run_validation(
     model,
     validation_ds,
-    tokenizer,
+    tokenizer: Tokenizer,
     max_len,
     device,
     global_step,
@@ -81,6 +82,7 @@ def run_validation(
     source_texts = []
     expected = []
     predicted = []
+    eos_id = tokenizer.convert_tokens_to_ids('<EOS>')
 
     try:
         # get the console window width
@@ -116,7 +118,7 @@ def run_validation(
             for b in range(encoder_input.size(0)):
                 source_text = batch["src_text"][b]
                 target_text = batch["tgt_text"][b]
-                model_out_text = tokenizer.decode(model_out[b])
+                model_out_text = tokenizer.decode(model_out[b], skip_special_tokens=True)
 
                 source_texts.append(source_text)
                 expected.append(target_text)
@@ -272,7 +274,7 @@ def train(config_path: Path) -> None:
         )
 
         # Save checkpoint (with automatic top-k pruning if configured)
-        ckpts.save(model, optimizer, global_step, epoch, metrics, 'comet')
+        ckpts.save(model, optimizer, global_step, epoch, metrics, 'sacrebleu')
 
         # Check early stopping if enabled
         if early_stopping is not None:

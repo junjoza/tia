@@ -32,9 +32,8 @@ Example:
 import torch
 from transformers import PreTrainedTokenizerFast
 
-from tia.transformers.youtube import Transformer
-
 from tia.train.dataset import causal_mask
+from tia.transformers.youtube import Transformer
 
 
 def greedy_decode(
@@ -82,40 +81,46 @@ def greedy_decode(
     """
     batch_size = source.size(0)
 
-    sos_idx = tokenizer.convert_tokens_to_ids("<BOS>")
-    eos_idx = tokenizer.convert_tokens_to_ids("<EOS>")
+    bos_id = tokenizer.convert_tokens_to_ids("<BOS>")
+    eos_id = tokenizer.convert_tokens_to_ids("<EOS>")
+    pad_id = tokenizer.convert_tokens_to_ids("<PAD>")
 
     # Encode once
     encoder_output = model.encode(source, source_mask)
 
     # Decoder input starts with BOS per example
-    decoder_input = torch.full(
-        (batch_size, 1),
-        sos_idx,
-        dtype=torch.long,
-        device=device,
-    )
+    decoder_input = torch.full((batch_size, 1), bos_id, dtype=torch.long, device=device)
 
-    # Track which sequences are done
     finished = torch.zeros(batch_size, dtype=torch.bool, device=device)
 
     for _ in range(max_len):
         tgt_mask = causal_mask(decoder_input.size(1)).to(device)
 
         out = model.decode(encoder_output, source_mask, decoder_input, tgt_mask)
-        logits = model.project(out[:, -1])       # [batch, vocab]
+        logits = model.project(out[:, -1])
         next_tokens = torch.argmax(logits, dim=1) # [batch]
 
-        # Append to sequence
-        decoder_input = torch.cat(
-            [decoder_input, next_tokens.unsqueeze(1)],
-            dim=1
+        # Si ya terminó, forzamos PAD
+        next_tokens = torch.where(
+            finished, torch.tensor(pad_id, device=device), next_tokens
         )
 
-        # Update finished sequences
-        finished |= (next_tokens == eos_idx)
+        # Concatenamos
+        decoder_input = torch.cat([decoder_input, next_tokens.unsqueeze(1)], dim=1)
 
+        # Marcar nuevos EOS
+        finished |= next_tokens == eos_id
+
+        # Si TODOS terminaron
         if finished.all():
             break
 
-    return decoder_input    # shape: [batch, T]
+    # rellenar el resto con PAD para que todas tengan el mismo tamaño
+    if decoder_input.size(1) < max_len:
+        pad_len = max_len - decoder_input.size(1)
+        pad_tensor = torch.full(
+            (batch_size, pad_len), pad_id, dtype=torch.long, device=device
+        )
+        decoder_input = torch.cat([decoder_input, pad_tensor], dim=1)
+
+    return decoder_input

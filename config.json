@@ -9,7 +9,7 @@
   "tgt": "es",
   "model": {
     "path": "../tia_models/translation/",
-    "template": "tia_translation-{date}-{epoch}-{metric}.json",
+    "template": "tia_translation-${date}-${epoch}-${metric}.json",
     "corpus": "./opti-tia/out.csv",
     "max_checkpoints": 5,
     "higher_is_better": true

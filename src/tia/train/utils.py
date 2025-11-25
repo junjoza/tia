@@ -200,7 +200,7 @@ def get_datasets(config: Config, tokenizer: PreTrainedTokenizerFast) -> tuple[Da
         lang_tokens=lang_tokens,
     )
     train_dl = DataLoader(train_ds, batch_size=config.batch_size, shuffle=True)
-    val_dl = DataLoader(val_ds, batch_size=1, shuffle=1)
+    val_dl = DataLoader(val_ds, batch_size=config.batch_size, shuffle=1)
     print("Example:")
     print(f"SRC text: {train_ds[0]['src_text']}")
     print(f"TGT text: {train_ds[0]['tgt_text']}")

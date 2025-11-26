@@ -2,8 +2,8 @@
   "vocab_size": 11514,
   "seq_len": 128,
   "batch_size": 16,
-  "num_epochs": 10,
-  "samples": null,
+  "num_epochs": 20,
+  "samples": 100,
   "val_window": 3,
   "lr": 0.0001,
   "src": "en",
@@ -13,7 +13,6 @@
     "template": "tia_translation-${date}-${epoch}-${metric}.json",
     "corpus": "./opti-tia/out.csv",
     "max_checkpoints": 5,
-    "higher_is_better": true,
     "hyperparams": {
       "d_model": 128,
       "d_ff": 512,
@@ -32,20 +31,18 @@
       "pad_token": "<PAD>",
       "en_token": "<EN>",
       "es_token": "<ES>"
-    },
-    "hyperparams": {}
+    }
   },
   "metrics": {
     "path": "../tia_metrics",
-    "template": "{experiment}-{date}",
-    "experiment": "tiny_transformer"
+    "template": "${experiment}-${lr}",
+    "experiment": "tiny_transformer",
+    "monitor": "avg_loss"
   },
   "early_stopping": {
     "enabled": true,
     "patience": 5,
     "min_delta": 0.0,
-    "monitor": "loss",
-    "higher_is_better": true,
     "verbose": false
   }
 }

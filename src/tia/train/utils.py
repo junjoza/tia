@@ -10,7 +10,6 @@ Key Functions:
     - get_datasets: Create train/validation dataloaders
     - get_tokenizer: Load pretrained tokenizer
     - model_preload: Restore model and optimizer from checkpoint
-    - get_metrics: Compute and log translation metrics
 
 Example Usage:
     >>> from tia.train.utils import get_device, get_datasets, get_tokenizer
@@ -19,13 +18,12 @@ Example Usage:
     >>> train_dl, val_dl = get_datasets(config, tokenizer)
 """
 
-from typing import Optional
 import os
 from pathlib import Path
+from typing import Optional
 
 import pandas as pd
 import torch
-import torchmetrics
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from transformers import PreTrainedTokenizerFast
@@ -130,7 +128,7 @@ def gen_roundtrip(df: pd.DataFrame, src: str, tgt: str) -> pd.DataFrame:
 
 
 def get_datasets(
-        config: Config, tokenizer: PreTrainedTokenizerFast, samples: Optional[int] = None 
+    config: Config, tokenizer: PreTrainedTokenizerFast, samples: Optional[int] = None
 ) -> tuple[DataLoader, DataLoader]:
     """Create training and validation dataloaders.
 
@@ -265,7 +263,7 @@ def get_tokenizer(config: Config) -> PreTrainedTokenizerFast:
     return tokenizer
 
 
-def model_preload(model: Transformer, optimizer, model_file) -> tuple[int, int]:
+def model_preload(model: Transformer, optimizer, model_file) -> tuple[int, int, int]:
     """Load model and optimizer state from checkpoint.
 
     Restores model weights, optimizer state, epoch counter, and global step
@@ -292,77 +290,12 @@ def model_preload(model: Transformer, optimizer, model_file) -> tuple[int, int]:
         >>> print(f"Resuming from epoch {epoch}, step {step}")
     """
     if not model_file:
-        return 0, 0
+        return 0, 0, 0
 
     state = torch.load(model_file)
     model.load_state_dict(state["model_state_dict"])
     optimizer.load_state_dict(state["optimizer_state_dict"])
-    return state["epoch"] + 1, state["global_step"]
-
-
-def get_metrics(writer, X: str, y, y_pred, global_step: int) -> dict[str, float]:
-    """Compute translation metrics (CER, WER, BLEU) and log to TensorBoard.
-
-    Calculates three standard machine translation metrics:
-        - CER (Character Error Rate): Character-level accuracy
-        - WER (Word Error Rate): Word-level accuracy
-        - BLEU (Bilingual Evaluation Understudy): N-gram overlap score
-
-    All metrics are computed using torchmetrics and logged to TensorBoard.
-
-    Args:
-        writer: TensorBoard SummaryWriter for logging (or None to skip logging)
-        y: Ground truth translations (list of strings)
-        y_pred: Predicted translations (list of strings)
-        global_step: Current global training step for TensorBoard x-axis
-
-    Returns:
-        Dictionary with metric scores:
-            - 'cer': Character error rate (lower is better)
-            - 'wer': Word error rate (lower is better)
-            - 'bleu': BLEU score (higher is better, 0-1 range)
-
-    Note:
-        If writer is None, returns zeros for all metrics without computation.
-
-    Example:
-        >>> y_true = ["Hello world"]
-        >>> y_pred = ["Hello world"]
-        >>> metrics = get_metrics(writer, y_true, y_pred, global_step=100)
-        >>> print(f"BLEU: {metrics['bleu']:.4f}")
-    """
-    if not writer:
-        return {"cer": 999.0, "wer": 999.0, "bleu": 0.0}
-
-    # Evaluate the character error rate
-    # Compute the char error rate
-    metric = torchmetrics.CharErrorRate()
-    cer = metric(y_pred, y)
-    writer.add_scalar("validation cer", cer, global_step)
-
-    # Compute the word error rate
-    metric = torchmetrics.WordErrorRate()
-    wer = metric(y_pred, y)
-    writer.add_scalar("validation wer", wer, global_step)
-
-    # Compute the BLEU metric
-    metric = torchmetrics.BLEUScore()
-    bleu = metric(y_pred, y)
-    writer.add_scalar("validation BLEU", bleu, global_step)
-
-    # Compute the BLEU metric
-    metric = torchmetrics.SacreBLEUScore()
-    sacrebleu = metric(y_pred, y)
-    writer.add_scalar("validation SacreBLEU", bleu, global_step)
-
-    writer.flush()
-
-    return {
-        "cer": cer.item(),
-        "wer": wer.item(),
-        "bleu": bleu.item(),
-        "sacrebleu": sacrebleu.item(),
-    }
+    return state["epoch"] + 1, state["global_step"], state["val_steps"]
 
 
 def get_console_width() -> int:

@@ -64,8 +64,7 @@ class BaseConfigModel(BaseModel):
     template: str
     corpus: str
     max_checkpoints: int | None = None
-    higher_is_better: bool = True
-    hyperparams: HyperParams
+    hyperparams: Optional[HyperParams] = None
 
 
 class SpecialTokens(BaseModel):
@@ -115,6 +114,7 @@ class MetricsConfig(BaseModel):
     path: str
     template: str
     experiment: str
+    monitor: Literal['bleu', 'avg_loss', 'cer', 'wer', 'scrableu']
 
 
 class EarlyStoppingConfig(BaseModel):
@@ -140,7 +140,6 @@ class EarlyStoppingConfig(BaseModel):
     patience: int = 5
     min_delta: float = 0.0
     monitor: str = "bleu"
-    higher_is_better: bool = True
     verbose: bool = True
 
 

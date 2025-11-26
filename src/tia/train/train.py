@@ -27,8 +27,10 @@ Example:
     >>> train(config_path)
 """
 
+import sys
 from datetime import datetime
 from pathlib import Path
+from string import Template
 from typing import Optional
 
 import torch
@@ -36,9 +38,10 @@ import torch.nn as nn
 import torchmetrics
 from torch.utils.data.dataloader import DataLoader
 from torch.utils.tensorboard import SummaryWriter
-from torchmetrics.metric import Metric
+from torchmetrics.metric import Metric as TorchMetric
 from tqdm import tqdm
 
+from tia.train.metrics import Metrics
 from tia.transformers import greedy_decode
 from tia.transformers.youtube import build_transformer
 
@@ -97,11 +100,15 @@ class Trainer:
     def __init__(self, config_path: Path) -> None:
         self.device = get_device()
         self.config = Config.model_validate_json(config_path.read_bytes())
+        # Metrcis
+        metrics = Metrics()
+        self.monitor = metrics[self.config.metrics.monitor]
+
         self.ckpt_mng = CheckpointManager(
             self.config.model.path,
             self.config.model.template,
             max_checkpoints=self.config.model.max_checkpoints,
-            higher_is_better=self.config.model.higher_is_better,
+            higher_is_better=self.monitor.higher_is_better,
             current_hyperparams=self.config.model.hyperparams,
         )
         model_file = self.ckpt_mng.load("latest")
@@ -112,11 +119,11 @@ class Trainer:
             self.early_stopping = EarlyStopping(
                 patience=self.config.early_stopping.patience,
                 min_delta=self.config.early_stopping.min_delta,
-                higher_is_better=self.config.early_stopping.higher_is_better,
+                higher_is_better=self.monitor.higher_is_better,
                 verbose=self.config.early_stopping.verbose,
             )
             print(
-                f"\nEarly stopping enabled: monitoring '{self.config.early_stopping.monitor}' "
+                f"\nEarly stopping enabled: monitoring '{self.monitor.name}' "
                 f"with patience={self.config.early_stopping.patience}"
             )
 
@@ -136,17 +143,23 @@ class Trainer:
         )
         self.model = self.model.to(self.device)
 
-        self.initial_epoch, self.global_step = model_preload(
+        self.initial_epoch, self.global_step, self.val_steps = model_preload(
             self.model, self.optimizer, model_file
         )
 
         base = Path(self.config.metrics.path)
-        sub_folder = self.config.metrics.template.format(
+        template = Template(self.config.metrics.template)
+        sub_folder = template.safe_substitute(
             date=datetime.now().strftime("%Y%m%d%H%M%S"),
             experiment=self.config.metrics.experiment,
+            lr=f"lr_{self.config.lr}",
         )
         metrics_path = base / sub_folder
+        if metrics_path.exists():
+            print("Path already exists")
+            sys.exit()
         metrics_path.mkdir(parents=True, exist_ok=True)
+
         self.writer = SummaryWriter(metrics_path)
         self.writer.add_hparams(self.config.model.hyperparams.dict(), {})
 
@@ -175,37 +188,43 @@ class Trainer:
                 self.global_step,
                 epoch,
                 metrics,
-                "sacrebleu",
+                self.monitor.name,
             )
 
             # Check early stopping if enabled
             if self.early_stopping is not None:
-                monitor_metric = metrics.get(self.config.early_stopping.monitor)
+                monitor_metric = metrics.get(self.monitor.name)
                 if monitor_metric is not None:
                     self.early_stopping(monitor_metric)
                     if self.early_stopping.early_stop:
                         print(f"\n{'=' * 80}")
                         print(f"Early stopping triggered at epoch {epoch + 1}")
                         print(
-                            f"Best {self.config.early_stopping.monitor}: {self.early_stopping.best_score:.6f}"
+                            f"Best {self.monitor.name}: {self.early_stopping.best_score:.6f}"
                         )
                         print(f"{'=' * 80}\n")
                         break
                 else:
                     print(
-                        f"Warning: Monitored metric '{self.config.early_stopping.monitor}' "
+                        f"Warning: Monitored metric '{self.monitor.name}' "
                         f"not found in metrics: {list(metrics.keys())}"
                     )
 
     def epoch_training(self, epoch: int) -> None:
         self.model.train()
-        loss = self.teacher_forcing(epoch, self.train_dl, is_training=True)
-        self.writer.add_scalar("train/loss", loss, epoch)
+        avg_loss, self.global_step = self.teacher_forcing(
+            epoch, self.global_step, self.train_dl, is_training=True
+        )
+        self.writer.add_scalar("train/avg_loss", avg_loss, epoch)
         self.writer.flush()
 
     def teacher_forcing(
-        self, epoch: int, dataloader: DataLoader, is_training: bool = True
-    ) -> float:
+        self,
+        epoch: int,
+        global_step: int,
+        dataloader: DataLoader,
+        is_training: bool = True,
+    ) -> (float, int):
         iterator = tqdm(
             dataloader,
             desc=f"Epoch {epoch + 1:03d}/{self.config.num_epochs}{' [Train]' if is_training else ' [Val]'}",
@@ -233,10 +252,12 @@ class Trainer:
             accumulative_loss += loss.item()
             loss_count += 1
 
-            self.writer.add_scalar(f"{tag}/loss", loss.item(), self.global_step)
+            self.writer.add_scalar(f"{tag}/loss", loss.item(), global_step)
             self.writer.flush()
 
             iterator.set_postfix({"loss": f"{loss.item():6.3f}"})
+            global_step += 1
+
             if not is_training:
                 continue
 
@@ -247,29 +268,32 @@ class Trainer:
             self.optimizer.step()
             self.optimizer.zero_grad(set_to_none=True)
 
-            self.global_step += 1
-
-        return accumulative_loss / loss_count
+        return accumulative_loss / loss_count, global_step
 
     def epoch_validation(self, epoch: int) -> Optional[dict[str, float]]:
         self.model.eval()
+        score_metrics = {}
 
         # Validation Loss
         with torch.no_grad():
-            loss = self.teacher_forcing(epoch, self.val_dl, is_training=False)
+            score_metrics["avg_loss"], self.val_steps = self.teacher_forcing(
+                epoch, self.val_steps, self.val_dl, is_training=False
+            )
 
         if epoch % self.config.val_window:
-            return None
+            for name, score in score_metrics.items():
+                self.writer.add_scalar(f"validation/{name}", score, epoch)
+            self.writer.flush()
+            return score_metrics
 
         # Metrics
         with torch.no_grad():
             metrics, examples = self.generate_metrics()
 
         # Compute Final Metrics
-        score_metrics = {
-            name: metric.compute().item() for name, metric in metrics.items()
-        }
-        score_metrics["loss"] = loss
+        score_metrics.update(
+            {name: metric.compute().item() for name, metric in metrics.items()}
+        )
 
         # Dump Score metrics
         for name, score in score_metrics.items():
@@ -299,7 +323,7 @@ class Trainer:
 
     def generate_metrics(
         self, num_examples: int = 3
-    ) -> (dict[str, Metric], tuple[list, list, list, list]):
+    ) -> (dict[str, TorchMetric], tuple[list, list, list, list]):
         bos_token = self.config.tokenizer.special_tokens.bos_token
         eos_token = self.config.tokenizer.special_tokens.eos_token
         pad_token = self.config.tokenizer.special_tokens.pad_token

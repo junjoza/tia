@@ -190,3 +190,4 @@ class Config(BaseModel):
     val_window: int
     optimizer: OptimizerConfig
     num_examples: int
+    examples_only: Optional[bool] = False

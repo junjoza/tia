@@ -1,13 +1,14 @@
 {
-  "experiment": "mt-transformer-hoffman-method-1.2M-params",
+  "experiment": "mt-transformer-hoffman-method-1.2M-params-causal_mask_fixed",
   "vocab_size": 11514,
   "seq_len": 128,
   "batch_size": 16,
   "num_epochs": 20,
   "warmup_steps": 2000,
   "samples": null,
-  "val_window": 3,
-  "num_examples": 8,
+  "val_window": 2,
+  "examples_only": true,
+  "num_examples": 3,
   "src": "en",
   "tgt": "es",
   "model": {
@@ -47,7 +48,7 @@
     "verbose": true
   },
   "optimizer": {
-    "lr": 2e-4,
+    "lr": 5e-5,
     "betas": [0.9, 0.98],
     "eps": 1e-9,
     "weight_decay":0.01

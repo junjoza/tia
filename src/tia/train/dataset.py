@@ -183,5 +183,5 @@ def causal_mask(size: int) -> torch.Tensor:
                 [1, 1, 1, 0],
                 [1, 1, 1, 1]])
     """
-    mask = torch.triu(torch.ones((1, size, size)), diagonal=-1).type(torch.int)
+    mask = torch.triu(torch.ones((1, size, size)), diagonal=1).type(torch.int)
     return mask == 0

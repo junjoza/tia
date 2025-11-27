@@ -401,6 +401,8 @@ class Trainer:
                     example_references.append(references[i])
                     example_predictions.append(predictions[i])
                     example_ids.append(ids[i])
+            if self.config.examples_only and len(example_predictions) >= num_examples:
+                break
         return metrics, (
             example_sources,
             example_references,

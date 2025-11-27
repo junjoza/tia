@@ -1,0 +1,55 @@
+{
+  "experiment": "mt-transformer-hoffman-method-1.2M-params",
+  "vocab_size": 11514,
+  "seq_len": 128,
+  "batch_size": 16,
+  "num_epochs": 20,
+  "warmup_steps": 2000,
+  "samples": null,
+  "val_window": 3,
+  "num_examples": 8,
+  "src": "en",
+  "tgt": "es",
+  "model": {
+    "path": "../tia_models/translation/${experiment}",
+    "template": "tia_translation-${date}-${epoch}-${metric}.pt",
+    "corpus": "./opti-tia/out.csv",
+    "max_checkpoints": 5,
+    "hyperparams": {
+      "d_model": 128,
+      "d_ff": 512,
+      "n_layers": 3,
+      "n_heads": 4
+    }
+  },
+  "preload": "best",
+  "tokenizer": {
+    "path": "../tia_models/tokenizers/",
+    "template": "{corpus}-{vocab_size}-{src}-{tgt}-bpe-tokenizer.json",
+    "corpus": "yo-lo-pregunto-spanish-vs-billion-llm-corpus",
+    "special_tokens": {
+      "bos_token": "<BOS>",
+      "eos_token": "<EOS>",
+      "pad_token": "<PAD>",
+      "en_token": "<EN>",
+      "es_token": "<ES>"
+    }
+  },
+  "metrics": {
+    "path": "../tia_metrics",
+    "template": "${experiment}-${lr}",
+    "monitor": "avg_loss"
+  },
+  "early_stopping": {
+    "enabled": true,
+    "patience": 10,
+    "min_delta": 0.0,
+    "verbose": true
+  },
+  "optimizer": {
+    "lr": 2e-4,
+    "betas": [0.9, 0.98],
+    "eps": 1e-9,
+    "weight_decay":0.01
+  }
+}

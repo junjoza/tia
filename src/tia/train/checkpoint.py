@@ -140,7 +140,7 @@ class CheckpointManager:
     Example:
         >>> # Keep only top 5 checkpoints based on BLEU score (higher is better)
         >>> hyperparams = HyperParams(d_model=512, d_ff=2048, d_layers=6, n_heads=8)
-        >>> ckpts = CheckpointManager("./models", "model_{date}_{epoch}_{metric}.json",
+        >>> ckpts = CheckpointManager("./models", "model_{date}_{epoch}_{metric}.pt",
         ...                          primary_key="bleu", max_checkpoints=5, 
         ...                          higher_is_better=True, current_hyperparams=hyperparams)
     """
@@ -174,13 +174,15 @@ class CheckpointManager:
         regex = self.template.safe_substitute(
             date=r"(\d{14})",
             epoch=r"(\d{4})",
-            metric=r"([A-Za-z0-9]+_([0-9]+\.[0-9]+))",
+            metric=r"([A-Za-z0-9_]+_([0-9]+\.[0-9]+))",
         )
-        # Make wildcards for the score since JSON doesn't embed score in filename
-        pattern = re.compile(regex)
+        index = regex.rfind('.pt')
+        regex = regex[:index]
+        # Make wildcards for the score since pt doesn't embed score in filename
+        pattern = re.compile(f"^{regex}$")
 
-        for file in self.model_dir.glob("*.json"):
-            match = pattern.match(file.name)
+        for file in self.model_dir.glob("*.pt"):
+            match = pattern.match(file.stem)
             if not match:
                 continue
 
@@ -195,16 +197,20 @@ class CheckpointManager:
             epoch = int(match.group(2))
             metric = match.group(3)
 
-            metric_name, metric_score = metric.split("_")
+            index = metric.rfind('_')
+            metric_name = metric[:index]
+            metric_score = metric[index + 1:]
             score = float(metric_score)
             
             # Extract hyperparameters from checkpoint
             hyperparams = None
             if 'hyperparams' in checkpoint_data:
-                hyperparams = HyperParams.model_validate_json(checkpoint_data['hyperparams'])
+                hyperparams = HyperParams.model_validate(checkpoint_data['hyperparams'])
             
             # Only include checkpoints with matching hyperparameters if current_hyperparams is set
             if self.current_hyperparams is not None and hyperparams != self.current_hyperparams:
+                print("curr", self.current_hyperparams)
+                print("found: ", hyperparams)
                 continue
 
             checkpoint = CheckPoint(
@@ -308,9 +314,9 @@ class CheckpointManager:
         Raises:
             OSError: If file deletion fails
         """
-        # Ensure name has .json extension
-        if not name.endswith(".json"):
-            name = f"{name}.json"
+        # Ensure name has .pt extension
+        if not name.endswith(".pt"):
+            name = f"{name}.pt"
 
         # Find checkpoint in dictionary
         checkpoint_path = self.model_dir / name
@@ -360,7 +366,8 @@ class CheckpointManager:
         self,
         model,
         optimizer,
-        global_step,
+        global_step: int,
+        val_steps: int,
         epoch: int,
         metrics: dict[str, float],
         primary_key: Optional = None,
@@ -401,6 +408,7 @@ class CheckpointManager:
             "optimizer_state_dict": optimizer.state_dict(),
             "global_step": global_step,
             "metrics": metrics,
+            "val_steps": val_steps,
         }
         
         # Add hyperparameters if available

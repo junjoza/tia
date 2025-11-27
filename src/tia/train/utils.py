@@ -18,6 +18,7 @@ Example Usage:
     >>> train_dl, val_dl = get_datasets(config, tokenizer)
 """
 
+import math
 import os
 from pathlib import Path
 from typing import Optional
@@ -128,7 +129,9 @@ def gen_roundtrip(df: pd.DataFrame, src: str, tgt: str) -> pd.DataFrame:
 
 
 def get_datasets(
-    config: Config, tokenizer: PreTrainedTokenizerFast, samples: Optional[int] = None
+    config: Config,
+    tokenizer: PreTrainedTokenizerFast,
+    samples: Optional[int] = None,
 ) -> tuple[DataLoader, DataLoader]:
     """Create training and validation dataloaders.
 
@@ -175,10 +178,17 @@ def get_datasets(
         df = df.iloc[:samples]
 
     train_df = df.sample(frac=0.9, random_state=42)
-    val_df = df.drop(train_df.index)
+    val_df: pd.DataFrame = df.drop(train_df.index)
 
     train_df = gen_roundtrip(train_df, src, tgt)
     val_df = gen_roundtrip(val_df, src, tgt)
+
+    print(f"Tain: Original Sentences (EN->ES): {len(train_df) / 2:,}.")
+    print(f"Train: Sentences with RoundTrip (EN<->ES): {len(train_df):,}.")
+    print(f"Validation: Origina Sentences (EN->ES): {len(val_df) / 2:,}.")
+    print(f"Validation: Sentences with RoundTrip (EN<->ES): {len(val_df):,}.")
+    print(f"Total sentences (EN->ES): {(len(train_df) + len(val_df)) / 2:,}")
+    print(f"Total sentences (EN<->ES): {len(train_df) + len(val_df):,}")
 
     lang_tokens = {
         src: getattr(config.tokenizer.special_tokens, f"{src}_token"),
@@ -306,3 +316,21 @@ def get_console_width() -> int:
         # If we can't get the console width, use 80 as default
         console_width = 80
     return console_width
+
+
+def build_scheduler(
+    optimizer, warmup_steps, total_steps, min_lr=1e-6
+) -> torch.optim.lr_scheduler.LambdaLR:
+    def lr_lambda(step):
+        if step < warmup_steps:
+            return float(step) / float(max(1, warmup_steps))
+
+        # Cosine decay
+        progress = float(step - warmup_steps) / float(
+            max(1, total_steps - warmup_steps)
+        )
+        cosine_decay = 0.5 * (1 + math.cos(math.pi * progress))
+
+        return max(min_lr / optimizer.defaults["lr"], cosine_decay)
+
+    return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)

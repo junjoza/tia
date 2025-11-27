@@ -27,7 +27,6 @@ Example:
     >>> train(config_path)
 """
 
-import sys
 from datetime import datetime
 from pathlib import Path
 from string import Template
@@ -48,6 +47,7 @@ from tia.transformers.youtube import build_transformer
 from .checkpoint import CheckpointManager, EarlyStopping
 from .schema import Config
 from .utils import (
+    build_scheduler,
     get_console_width,
     get_datasets,
     get_device,
@@ -104,8 +104,9 @@ class Trainer:
         metrics = Metrics()
         self.monitor = metrics[self.config.metrics.monitor]
 
+        model_path_t = Template(self.config.model.path)
         self.ckpt_mng = CheckpointManager(
-            self.config.model.path,
+            model_path_t.safe_substitute(experiment=self.config.experiment),
             self.config.model.template,
             max_checkpoints=self.config.model.max_checkpoints,
             higher_is_better=self.monitor.higher_is_better,
@@ -129,7 +130,9 @@ class Trainer:
 
         self.tokenizer = get_tokenizer(self.config)
         self.train_dl, self.val_dl = get_datasets(
-            self.config, self.tokenizer, samples=self.config.samples
+            self.config,
+            self.tokenizer,
+            samples=self.config.samples,
         )
 
         self.model = build_transformer(
@@ -138,8 +141,16 @@ class Trainer:
             device=self.device,
             **self.config.model.hyperparams.dict(),
         )
-        self.optimizer = torch.optim.Adam(
-            self.model.parameters(), lr=self.config.lr, eps=1e-9
+        self.optimizer = torch.optim.AdamW(
+            self.model.parameters(),
+            lr=self.config.optimizer.lr,
+            betas=self.config.optimizer.betas,
+            eps=self.config.optimizer.eps,
+            weight_decay=self.config.optimizer.weight_decay,
+        )
+        total_steps = len(self.train_dl) * self.config.num_epochs
+        self.scheduler = build_scheduler(
+            self.optimizer, self.config.warmup_steps, total_steps
         )
         self.model = self.model.to(self.device)
 
@@ -151,32 +162,28 @@ class Trainer:
         template = Template(self.config.metrics.template)
         sub_folder = template.safe_substitute(
             date=datetime.now().strftime("%Y%m%d%H%M%S"),
-            experiment=self.config.metrics.experiment,
-            lr=f"lr_{self.config.lr}",
+            experiment=self.config.experiment,
+            lr=f"lr_{self.config.optimizer.lr}",
         )
         metrics_path = base / sub_folder
-        if metrics_path.exists():
-            print("Path already exists")
-            sys.exit()
         metrics_path.mkdir(parents=True, exist_ok=True)
 
         self.writer = SummaryWriter(metrics_path)
-        self.writer.add_hparams(self.config.model.hyperparams.dict(), {})
+        # self.writer.add_hparams(self.config.model.hyperparams.dict(), {})
 
         self.loss_fn = nn.CrossEntropyLoss(
             ignore_index=self.tokenizer.convert_tokens_to_ids(
                 self.config.tokenizer.special_tokens.pad_token
             ),
-            label_smoothing=0.1,
         ).to(self.device)
 
     def run(self) -> None:
         for epoch in range(self.initial_epoch, self.config.num_epochs):
             # Training
-            self.epoch_training(epoch)
+            self.epoch_training(epoch + 1)
 
             # Validation
-            metrics = self.epoch_validation(epoch)
+            metrics = self.epoch_validation(epoch + 1)
 
             if not metrics:
                 continue
@@ -186,6 +193,7 @@ class Trainer:
                 self.model,
                 self.optimizer,
                 self.global_step,
+                self.val_steps,
                 epoch,
                 metrics,
                 self.monitor.name,
@@ -227,7 +235,7 @@ class Trainer:
     ) -> (float, int):
         iterator = tqdm(
             dataloader,
-            desc=f"Epoch {epoch + 1:03d}/{self.config.num_epochs}{' [Train]' if is_training else ' [Val]'}",
+            desc=f"Epoch {epoch:03d}/{self.config.num_epochs}{' [Train]' if is_training else ' [Val]'}",
         )
         accumulative_loss = 0
         loss_count = 0
@@ -266,7 +274,9 @@ class Trainer:
 
             # Update the weights
             self.optimizer.step()
-            self.optimizer.zero_grad(set_to_none=True)
+            self.optimizer.zero_grad()
+
+            self.scheduler.step()
 
         return accumulative_loss / loss_count, global_step
 
@@ -288,7 +298,7 @@ class Trainer:
 
         # Metrics
         with torch.no_grad():
-            metrics, examples = self.generate_metrics()
+            metrics, examples = self.generate_metrics(self.config.num_examples)
 
         # Compute Final Metrics
         score_metrics.update(
@@ -307,9 +317,11 @@ class Trainer:
             zip(examples[0], examples[1], examples[2], examples[3])
         ):
             # Console output
-            print(f"\n{talk_id}. {'SOURCE: ':>12}{src}")
-            print(f"{talk_id}. {'TARGET: ':>12}{ref}")
-            print(f"{talk_id}. {'PREDICTED: ':>12}{pred}")
+            print(f"\n{f' Talk_id {talk_id} ':-^{console_width}}")
+            print(f"{'SOURCE: ':>12}{src}")
+            print(f"{'TARGET: ':>12}{ref}")
+            print(f"{'PREDICTED: ':>12}{pred}")
+            print(f"{'='*console_width}")
 
             # TensorBoard logging (per epoch)
             self.writer.add_text(f"examples/epoch_{epoch}/source_{i}", src, epoch)

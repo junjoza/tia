@@ -113,8 +113,13 @@ class MetricsConfig(BaseModel):
 
     path: str
     template: str
-    experiment: str
     monitor: Literal['bleu', 'avg_loss', 'cer', 'wer', 'scrableu']
+
+class OptimizerConfig(BaseModel):
+    lr: float
+    betas: tuple[float, float]
+    eps: float
+    weight_decay: float
 
 
 class EarlyStoppingConfig(BaseModel):
@@ -168,12 +173,14 @@ class Config(BaseModel):
         >>> config = Config.model_validate_json(json_path.read_bytes())
     """
 
+    experiment: str
     vocab_size: int
     seq_len: int
     batch_size: int
     num_epochs: int
-    lr: float
+    warmup_steps: int
     src: Literal["en", "es"]
+    preload: Literal["best"]
     tgt: Literal["en", "es"]
     model: BaseConfigModel
     tokenizer: TokenizerConfig
@@ -181,3 +188,5 @@ class Config(BaseModel):
     early_stopping: EarlyStoppingConfig = EarlyStoppingConfig()
     samples: Optional[int] = None
     val_window: int
+    optimizer: OptimizerConfig
+    num_examples: int

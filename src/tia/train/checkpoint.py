@@ -11,9 +11,9 @@ from pathlib import Path
 from string import Template
 from typing import Optional
 
-from .schema import HyperParams
-
 import torch
+
+from .schema import HyperParams
 
 DATA_FORMAT = "%Y%m%d%H%M%S"
 
@@ -76,9 +76,7 @@ class EarlyStopping:
         elif self._is_improvement(metric):
             # Improvement detected
             if self.verbose:
-                print(
-                    f"Metric improved from {self.best_score:.6f} to {metric:.6f}"
-                )
+                print(f"Metric improved from {self.best_score:.6f} to {metric:.6f}")
             self.best_score = metric
             self.counter = 0
         else:
@@ -91,7 +89,9 @@ class EarlyStopping:
             if self.counter >= self.patience:
                 self.early_stop = True
                 if self.verbose:
-                    print(f"Early stopping triggered after {self.counter} epochs without improvement")
+                    print(
+                        f"Early stopping triggered after {self.counter} epochs without improvement"
+                    )
 
     def _is_improvement(self, metric: float) -> bool:
         """Check if metric represents an improvement over best score.
@@ -112,6 +112,7 @@ class EarlyStopping:
         self.counter = 0
         self.best_score = None
         self.early_stop = False
+
 
 @dataclass
 class CheckPoint:
@@ -141,7 +142,7 @@ class CheckpointManager:
         >>> # Keep only top 5 checkpoints based on BLEU score (higher is better)
         >>> hyperparams = HyperParams(d_model=512, d_ff=2048, d_layers=6, n_heads=8)
         >>> ckpts = CheckpointManager("./models", "model_{date}_{epoch}_{metric}.pt",
-        ...                          primary_key="bleu", max_checkpoints=5, 
+        ...                          primary_key="bleu", max_checkpoints=5,
         ...                          higher_is_better=True, current_hyperparams=hyperparams)
     """
 
@@ -176,7 +177,7 @@ class CheckpointManager:
             epoch=r"(\d{4})",
             metric=r"([A-Za-z0-9_]+_([0-9]+\.[0-9]+))",
         )
-        index = regex.rfind('.pt')
+        index = regex.rfind(".pt")
         regex = regex[:index]
         # Make wildcards for the score since pt doesn't embed score in filename
         pattern = re.compile(f"^{regex}$")
@@ -188,7 +189,7 @@ class CheckpointManager:
 
             # Load checkpoint to extract hyperparameters
             try:
-                checkpoint_data = torch.load(file, map_location='cpu')
+                checkpoint_data = torch.load(file, map_location="cpu")
             except Exception as e:
                 print(f"Warning: Could not load checkpoint {file}: {e}")
                 continue
@@ -197,18 +198,21 @@ class CheckpointManager:
             epoch = int(match.group(2))
             metric = match.group(3)
 
-            index = metric.rfind('_')
+            index = metric.rfind("_")
             metric_name = metric[:index]
-            metric_score = metric[index + 1:]
+            metric_score = metric[index + 1 :]
             score = float(metric_score)
-            
+
             # Extract hyperparameters from checkpoint
             hyperparams = None
-            if 'hyperparams' in checkpoint_data:
-                hyperparams = HyperParams.model_validate(checkpoint_data['hyperparams'])
-            
+            if "hyperparams" in checkpoint_data:
+                hyperparams = HyperParams.model_validate(checkpoint_data["hyperparams"])
+
             # Only include checkpoints with matching hyperparameters if current_hyperparams is set
-            if self.current_hyperparams is not None and hyperparams != self.current_hyperparams:
+            if (
+                self.current_hyperparams is not None
+                and hyperparams != self.current_hyperparams
+            ):
                 print("curr", self.current_hyperparams)
                 print("found: ", hyperparams)
                 continue
@@ -219,7 +223,7 @@ class CheckpointManager:
                 metric=metric_name,
                 score=score,
                 date=date,
-                hyperparams=hyperparams
+                hyperparams=hyperparams,
             )
             checkpoints[file] = checkpoint
 
@@ -264,7 +268,11 @@ class CheckpointManager:
         Returns:
             Path to best checkpoint or None if no matching checkpoints
         """
-        filtered = {path: ckpt for path, ckpt in self.__checkpoints.items() if ckpt.metric == metric}
+        filtered = {
+            path: ckpt
+            for path, ckpt in self.__checkpoints.items()
+            if ckpt.metric == metric
+        }
         if not filtered:
             return None
         if higher_is_better:
@@ -284,7 +292,11 @@ class CheckpointManager:
         Returns:
             Path to worst checkpoint or None if no matching checkpoints
         """
-        filtered = {path: ckpt for path, ckpt in self.__checkpoints.items() if ckpt.metric == metric}
+        filtered = {
+            path: ckpt
+            for path, ckpt in self.__checkpoints.items()
+            if ckpt.metric == metric
+        }
         if not filtered:
             return None
         if self.higher_is_better:
@@ -400,7 +412,7 @@ class CheckpointManager:
             raise ValueError(f"Metric {primary_key} not found in {metrics}")
 
         ckpt_path = self.__get_path(epoch, metrics[self.primary_metric])
-        
+
         # Prepare checkpoint data including hyperparameters
         checkpoint_data = {
             "epoch": epoch,
@@ -410,7 +422,7 @@ class CheckpointManager:
             "metrics": metrics,
             "val_steps": val_steps,
         }
-        
+
         # Add hyperparameters if available
         if self.current_hyperparams is not None:
             checkpoint_data["hyperparams"] = self.current_hyperparams.dict()
@@ -424,7 +436,7 @@ class CheckpointManager:
             metric=self.primary_metric,
             score=metrics[self.primary_metric],
             date=datetime.now(),
-            hyperparams=self.current_hyperparams
+            hyperparams=self.current_hyperparams,
         )
         self.__checkpoints[ckpt_path] = checkpoint
 
@@ -432,7 +444,8 @@ class CheckpointManager:
         if self.max_checkpoints is not None:
             # Count checkpoints with the same metric as primary_metric
             metric_checkpoints = {
-                path: ckpt for path, ckpt in self.__checkpoints.items()
+                path: ckpt
+                for path, ckpt in self.__checkpoints.items()
                 if ckpt.metric == self.primary_metric
             }
 
@@ -440,17 +453,30 @@ class CheckpointManager:
                 # Find and remove the worst checkpoint
                 worst_path = self.__get_worst_for_metric(self.primary_metric)
                 if worst_path:
-                    print(f"Removing worst checkpoint: {worst_path.name} "
-                          f"(score: {self.__checkpoints[worst_path].score:.6f})")
+                    print(
+                        f"Removing worst checkpoint: {worst_path.name} "
+                        f"(score: {self.__checkpoints[worst_path].score:.6f})"
+                    )
                     self.remove(worst_path.name)
 
         return ckpt_path
 
     def set_hyperparams(self, hyperparams: HyperParams) -> None:
         """Update current hyperparameters and rescan checkpoints.
-        
+
         Args:
             hyperparams: New hyperparameters to filter checkpoints by
         """
         self.current_hyperparams = hyperparams
         self.__checkpoints = self.__scan_checkpoints()
+
+    def list(self) -> None:
+        checkpoints = sorted(
+            self.__checkpoints.items(),
+            key=lambda x: (x[1].score, x[1].epoch),
+            reverse=True,
+        )[0]
+
+        print("Top models:")
+        for i, (path, ckpt) in enumerate(checkpoints):
+            print(f" {i}. {path.name} {ckpt.score}")

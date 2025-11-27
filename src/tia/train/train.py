@@ -217,6 +217,7 @@ class Trainer:
                         f"Warning: Monitored metric '{self.monitor.name}' "
                         f"not found in metrics: {list(metrics.keys())}"
                     )
+        self.ckpt_mng.list()
 
     def epoch_training(self, epoch: int) -> None:
         self.model.train()
@@ -367,7 +368,7 @@ class Trainer:
         for batch in iterator:
             encoder_input = batch["encoder_input"].to(self.device)  # (b, seq_len)
             encoder_mask = batch["encoder_mask"].to(self.device)  # (b, 1, 1, seq_len)
-            references = batch["tgt_text"]
+            references = [[r] for r in batch["tgt_text"]]
             ids = batch["talk_id"]
 
             model_out = greedy_decode(
@@ -387,7 +388,7 @@ class Trainer:
                 prediction = self.tokenizer.decode(
                     pred_tokens, skip_special_tokens=True
                 )
-                predictions.append(prediction)
+                predictions.append([prediction])
 
             # Update metrics
             for metric in metrics.values():
@@ -398,8 +399,8 @@ class Trainer:
                 take = min(num_examples - len(example_predictions), len(references))
                 for i in range(take):
                     example_sources.append(batch["src_text"][i])
-                    example_references.append(references[i])
-                    example_predictions.append(predictions[i])
+                    example_references.append(references[i][0])
+                    example_predictions.append(predictions[i][0])
                     example_ids.append(ids[i])
             if self.config.examples_only and len(example_predictions) >= num_examples:
                 break

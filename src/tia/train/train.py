@@ -217,7 +217,7 @@ class Trainer:
                         f"Warning: Monitored metric '{self.monitor.name}' "
                         f"not found in metrics: {list(metrics.keys())}"
                     )
-        self.ckpt_mng.list()
+        self.ckpt_mng.list(self.monitor.name)
 
     def epoch_training(self, epoch: int) -> None:
         self.model.train()
@@ -329,7 +329,6 @@ class Trainer:
             self.writer.add_text(f"examples/epoch_{epoch}/reference_{i}", ref, epoch)
             self.writer.add_text(f"examples/epoch_{epoch}/prediction_{i}", pred, epoch)
 
-        print(f"{'':=^{console_width}}\n")
         self.writer.flush()
 
         return score_metrics
@@ -340,6 +339,7 @@ class Trainer:
         bos_token = self.config.tokenizer.special_tokens.bos_token
         eos_token = self.config.tokenizer.special_tokens.eos_token
         pad_token = self.config.tokenizer.special_tokens.pad_token
+        coverage = min(1.0, max(self.config.val_coverage, 0.0)) if self.config.val_coverage is not None else None
 
         # Init Metrics
         metrics = {
@@ -358,14 +358,16 @@ class Trainer:
         example_predictions = []
         example_ids = []
 
+        total = len(self.val_dl)
+
         # Main validation loop
         iterator = tqdm(
-            self.val_dl,
-            desc="Getting Metrics [Val]",
-            total=len(self.val_dl),
+            enumerate(self.val_dl),
+            desc="Metrics [Val]",
+            total=int(total * coverage / 100),
         )
 
-        for batch in iterator:
+        for i, batch in iterator:
             encoder_input = batch["encoder_input"].to(self.device)  # (b, seq_len)
             encoder_mask = batch["encoder_mask"].to(self.device)  # (b, 1, 1, seq_len)
             references = [[r] for r in batch["tgt_text"]]
@@ -388,11 +390,15 @@ class Trainer:
                 prediction = self.tokenizer.decode(
                     pred_tokens, skip_special_tokens=True
                 )
-                predictions.append([prediction])
+                predictions.append(prediction)
 
             # Update metrics
-            for metric in metrics.values():
-                metric.update(predictions, references)
+            for name, metric in metrics.items():
+                if name in ("sacrebleu", "bleu"):
+                    metric.update(predictions, references)
+                else:
+                    metric.update(predictions, batch["tgt_text"])
+
 
             # Collect examples for logging (only first N)
             if len(example_predictions) < num_examples:
@@ -400,9 +406,9 @@ class Trainer:
                 for i in range(take):
                     example_sources.append(batch["src_text"][i])
                     example_references.append(references[i][0])
-                    example_predictions.append(predictions[i][0])
+                    example_predictions.append(predictions[i])
                     example_ids.append(ids[i])
-            if self.config.examples_only and len(example_predictions) >= num_examples:
+            if coverage is not None and  float(i / total) >= coverage:
                 break
         return metrics, (
             example_sources,

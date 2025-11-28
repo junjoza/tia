@@ -4,6 +4,7 @@ Provides utilities for saving and loading model checkpoints with metric tracking
 top-k checkpoint management, and early stopping mechanism.
 """
 
+from collections import defaultdict
 import re
 from dataclasses import dataclass
 from datetime import datetime
@@ -12,6 +13,8 @@ from string import Template
 from typing import Optional
 
 import torch
+
+from tia.train.metrics import Metrics
 
 from .schema import HyperParams
 
@@ -118,8 +121,7 @@ class EarlyStopping:
 class CheckPoint:
     name: str
     epoch: int
-    metric: str
-    score: float
+    metrics: Metrics
     date: datetime
     hyperparams: Optional[HyperParams] = None
 
@@ -133,7 +135,6 @@ class CheckpointManager:
     Args:
         model_dir: Directory to store/load checkpoints
         template: Filename template with placeholders (date, epoch, metric)
-        primary_key: Primary metric name for checkpoint naming
         max_checkpoints: Maximum number of checkpoints to keep (None = unlimited)
         higher_is_better: Whether higher metric values are better for top-k selection
         current_hyperparams: Current hyperparameters to filter checkpoints by
@@ -150,14 +151,12 @@ class CheckpointManager:
         self,
         model_dir: str | Path,
         template: str,
-        primary_key: Optional[str] = None,
         max_checkpoints: Optional[int] = None,
         higher_is_better: bool = True,
         current_hyperparams: Optional[HyperParams] = None,
     ):
         self.model_dir = Path(model_dir)
         self.template = Template(template)
-        self.primary_metric = primary_key
         self.max_checkpoints = max_checkpoints
         self.higher_is_better = higher_is_better
         self.current_hyperparams = current_hyperparams
@@ -189,24 +188,22 @@ class CheckpointManager:
 
             # Load checkpoint to extract hyperparameters
             try:
-                checkpoint_data = torch.load(file, map_location="cpu")
+                checkpoint_data = torch.load(file, map_location="cpu", weights_only=False)
             except Exception as e:
                 print(f"Warning: Could not load checkpoint {file}: {e}")
                 continue
 
             date = datetime.strptime(match.group(1), DATA_FORMAT)
             epoch = int(match.group(2))
-            metric = match.group(3)
-
-            index = metric.rfind("_")
-            metric_name = metric[:index]
-            metric_score = metric[index + 1 :]
-            score = float(metric_score)
 
             # Extract hyperparameters from checkpoint
             hyperparams = None
             if "hyperparams" in checkpoint_data:
                 hyperparams = HyperParams.model_validate(checkpoint_data["hyperparams"])
+
+            if "metrics" in checkpoint_data:
+                data = checkpoint_data['metrics'].dict() if isinstance(checkpoint_data['metrics'], Metrics) else checkpoint_data['metrics']
+                metrics = Metrics(data)
 
             # Only include checkpoints with matching hyperparameters if current_hyperparams is set
             if (
@@ -220,8 +217,7 @@ class CheckpointManager:
             checkpoint = CheckPoint(
                 name=file.name,
                 epoch=epoch,
-                metric=metric_name,
-                score=score,
+                metrics=metrics,
                 date=date,
                 hyperparams=hyperparams,
             )
@@ -229,7 +225,7 @@ class CheckpointManager:
 
         return checkpoints
 
-    def __get_path(self, epoch: int, score: float) -> Path:
+    def __get_path(self, epoch: int, metric: str, score: float) -> (Path, datetime):
         """Generate checkpoint path based on epoch and metric score.
 
         Args:
@@ -242,11 +238,11 @@ class CheckpointManager:
         date = datetime.now().strftime("%Y%m%d%H%M%S")
         values = {
             "epoch": f"{epoch:04d}",
-            "metric": f"{self.primary_metric}_{score:.4f}",
+            "metric": f"{metric}_{score:.4f}",
             "date": date,
         }
         name = self.template.safe_substitute(**values)
-        return self.model_dir / name
+        return self.model_dir / name, date
 
     def __get_latest(self) -> Optional[Path]:
         """Get path to the latest checkpoint by epoch number.
@@ -255,6 +251,7 @@ class CheckpointManager:
             Path to latest checkpoint or None if no checkpoints exist
         """
         if not self.__checkpoints:
+            raise ValueError(f'{self.__checkpoints}')
             return None
         return max(self.__checkpoints.items(), key=lambda x: x[1].epoch)[0]
 
@@ -269,18 +266,18 @@ class CheckpointManager:
             Path to best checkpoint or None if no matching checkpoints
         """
         filtered = {
-            path: ckpt
+            path: (ckpt.metrics[metric].score, ckpt.epoch)
             for path, ckpt in self.__checkpoints.items()
-            if ckpt.metric == metric
+            if metric in ckpt.metrics
         }
         if not filtered:
             return None
         if higher_is_better:
-            return max(filtered.items(), key=lambda x: (x[1].score, x[1].epoch))[0]
+            return max(filtered.items(), key=lambda x: (x[1][0], x[1][1]))[0]
         else:
-            return min(filtered.items(), key=lambda x: (x[1].score, -x[1].epoch))[0]
+            return min(filtered.items(), key=lambda x: (x[1][0], -x[1][1]))[0]
 
-    def __get_worst_for_metric(self, metric: str) -> Optional[Path]:
+    def __get_worst_for_metric(self, metric: str, higher_is_better) -> Optional[Path]:
         """Get path to the worst checkpoint for the primary metric.
 
         Uses the manager's higher_is_better setting to determine worst checkpoint.
@@ -293,18 +290,18 @@ class CheckpointManager:
             Path to worst checkpoint or None if no matching checkpoints
         """
         filtered = {
-            path: ckpt
+            path: (ckpt.metrics[metric].score, ckpt.epoch)
             for path, ckpt in self.__checkpoints.items()
-            if ckpt.metric == metric
+            if metric in ckpt.metrics
         }
         if not filtered:
             return None
-        if self.higher_is_better:
+        if higher_is_better:
             # If higher is better, worst is minimum
-            return min(filtered.items(), key=lambda x: (x[1].score, -x[1].epoch))[0]
+            return min(filtered.items(), key=lambda x: (x[1][0], -x[1][1]))[0]
         else:
             # If lower is better, worst is maximum
-            return max(filtered.items(), key=lambda x: (x[1].score, x[1].epoch))[0]
+            return max(filtered.items(), key=lambda x: (x[1][0], x[1][1]))[0]
 
     def get_checkpoints(self) -> dict[Path, CheckPoint]:
         """Retrieve the dictionary of all available checkpoints.
@@ -365,7 +362,11 @@ class CheckpointManager:
             case "latest":
                 return self.__get_latest()
             case "best":
-                return self.__get_best(metric, higher_is_better)
+                metrics = Metrics()
+                m = metrics[metric]
+                if not m:
+                    return None
+                return self.__get_best(metric, m.higher_is_better)
             case (epoch, metric):
                 for path, ckpt in self.__checkpoints.items():
                     if ckpt.epoch == epoch and ckpt.metric == metric:
@@ -382,7 +383,7 @@ class CheckpointManager:
         val_steps: int,
         epoch: int,
         metrics: dict[str, float],
-        primary_key: Optional = None,
+        primary_key: str,
     ) -> Path:
         """Save model checkpoint with metrics and automatic top-k pruning.
 
@@ -407,11 +408,12 @@ class CheckpointManager:
             If max_checkpoints is set, this will automatically delete the worst
             checkpoint when the limit is exceeded, keeping only the top-k best.
         """
-        self.primary_metric = primary_key if primary_key else self.primary_metric
-        if self.primary_metric not in metrics:
-            raise ValueError(f"Metric {primary_key} not found in {metrics}")
+        m = Metrics(**metrics)
+        if primary_key not in m:
+            raise ValueError(f"Metric {primary_key} not found in {m}")
+        higher_is_better = m[primary_key].higher_is_better
 
-        ckpt_path = self.__get_path(epoch, metrics[self.primary_metric])
+        ckpt_path, date = self.__get_path(epoch, primary_key, m[primary_key].score)
 
         # Prepare checkpoint data including hyperparameters
         checkpoint_data = {
@@ -419,7 +421,7 @@ class CheckpointManager:
             "model_state_dict": model.state_dict(),
             "optimizer_state_dict": optimizer.state_dict(),
             "global_step": global_step,
-            "metrics": metrics,
+            "metrics": m.dict(),
             "val_steps": val_steps,
         }
 
@@ -433,9 +435,8 @@ class CheckpointManager:
         checkpoint = CheckPoint(
             name=ckpt_path.name,
             epoch=epoch,
-            metric=self.primary_metric,
-            score=metrics[self.primary_metric],
-            date=datetime.now(),
+            metrics=m,
+            date=date,
             hyperparams=self.current_hyperparams,
         )
         self.__checkpoints[ckpt_path] = checkpoint
@@ -443,19 +444,13 @@ class CheckpointManager:
         # Prune checkpoints if we exceed max_checkpoints
         if self.max_checkpoints is not None:
             # Count checkpoints with the same metric as primary_metric
-            metric_checkpoints = {
-                path: ckpt
-                for path, ckpt in self.__checkpoints.items()
-                if ckpt.metric == self.primary_metric
-            }
-
-            if len(metric_checkpoints) > self.max_checkpoints:
+            if len(self.__checkpoints) > self.max_checkpoints:
                 # Find and remove the worst checkpoint
-                worst_path = self.__get_worst_for_metric(self.primary_metric)
+                worst_path = self.__get_worst_for_metric(primary_key, higher_is_better)
                 if worst_path:
                     print(
                         f"Removing worst checkpoint: {worst_path.name} "
-                        f"(score: {self.__checkpoints[worst_path].score:.6f})"
+                        f"(score: {self.__checkpoints[worst_path].metrics[primary_key].score:.6f})"
                     )
                     self.remove(worst_path.name)
 
@@ -470,13 +465,18 @@ class CheckpointManager:
         self.current_hyperparams = hyperparams
         self.__checkpoints = self.__scan_checkpoints()
 
-    def list(self) -> None:
+    def list(self, metric: str) -> None:
+        metrics = Metrics()
+        if metric not in metrics:
+            return
+        higher_is_better = metrics[metric].higher_is_better
+
         checkpoints = sorted(
             self.__checkpoints.items(),
-            key=lambda x: (x[1].score, x[1].epoch),
-            reverse=True,
-        )[0]
+            key=lambda x: (x[1].metrics[metric].score, x[1].epoch),
+            reverse=self.higher_is_better,
+        )
 
-        print("Top models:")
+        print(f"Top models base in '{metric}' metric:")
         for i, (path, ckpt) in enumerate(checkpoints):
-            print(f" {i}. {path.name} {ckpt.score}")
+            print(f" {i}. {path.name} {ckpt.metrics[metric].score}")

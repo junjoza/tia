@@ -92,24 +92,24 @@ class BilingualDataset(Dataset):
             Dictionary with encoder_input, decoder_input, masks, labels, and metadata
         """
         item = self.df.iloc[idx]
-        X = item["X"]
-        y = item["y"]
-        src_lang, tgt_lang = item["dir"].split("_to_", 2)
+        X = item["X"] # Hola Mundo
+        y = item["y"] # Hello World
+        src_lang, tgt_lang = item["dir"].split("_to_", 2) #en_to_es, es_to_en
         src_token = self.lang_tokens[src_lang]
         tgt_token = self.lang_tokens[tgt_lang]
 
-        X_str = f"{self.bos_token}{src_token}{tgt_token}{X}{self.eos_token}"
-        y_str = f"{tgt_token}{y}"
+        X_str = f"{self.bos_token}{src_token}{tgt_token}{X}{self.eos_token}" # <BOS><ES><EN>Hola mundo<EOS>
+        y_str = f"{tgt_token}{y}" # <EN>Hello world
 
-        encoder = self.tokenizer(
+        encoder = self.tokenizer( # str -> Tokens: Dict
             X_str,
-            max_length=self.seq_len,
-            padding="max_length",
-            truncation=True,
+            max_length=self.seq_len, # 128
+            padding="max_length", # sera hasta 128 tokens
+            truncation=True, # Forzar 128
             return_attention_mask=True,
         )
 
-        decoder = self.tokenizer(
+        decoder = self.tokenizer( # str -> Tokens: Dict
             y_str,
             max_length=self.seq_len - 1,
             padding="max_length",
@@ -117,8 +117,8 @@ class BilingualDataset(Dataset):
             return_attention_mask=True,
         )
 
-        encoder_inputs = torch.tensor(encoder.input_ids, dtype=torch.int64)
-        decoder_inputs = torch.cat(
+        encoder_inputs = torch.tensor(encoder.input_ids, dtype=torch.int64) #input_ids = [0, 2, 3, ..., 1, -1, -1, -1, N]
+        decoder_inputs = torch.cat( # decoder_inputs = [0, ..., ]
             [
                 torch.tensor([self.tokenizer.convert_tokens_to_ids(self.bos_token)]),
                 torch.tensor(decoder.input_ids, dtype=torch.int64),
@@ -126,7 +126,7 @@ class BilingualDataset(Dataset):
             dim=0,
         )
 
-        label = self.tokenizer(
+        label = self.tokenizer( # shift 1
             f"{y_str}{self.eos_token}",
             max_length=self.seq_len,
             padding="max_length",

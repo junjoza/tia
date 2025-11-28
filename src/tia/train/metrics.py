@@ -29,17 +29,24 @@ class Metric:
 
 
 class Metrics:
-    def __init__(self):
-        self.avg_loss = Metric("avg_loss", 0.0, False)
-        self.cer = Metric("cer", 0.0, False)
-        self.wer = Metric("wer", 0.0, False)
-        self.bleu = Metric("bleu", 0.0, False)
-        self.sacrebleu = Metric("sacrebleu", 0.0, False)
+    def __init__(
+        self,
+        avg_loss: float = 0.0,
+        cer: float = 0.0,
+        wer: float = 0.0,
+        bleu: float = 0.0,
+        sacrebleu: float = 0.0,
+    ):
+        self.avg_loss = Metric("avg_loss", avg_loss, False)
+        self.cer = Metric("cer", cer, False)
+        self.wer = Metric("wer", wer, False)
+        self.bleu = Metric("bleu", bleu, True)
+        self.sacrebleu = Metric("sacrebleu", sacrebleu, True)
 
     def __getitem__(self, name: str) -> Metric:
         return getattr(self, name, None)
 
-    def __iter__(self):
+    def __iter__(self) -> Metric:
         return iter(self.__dict__.values())
 
     def reset(self):
@@ -50,3 +57,11 @@ class Metrics:
         for metric in self:
             metric.update(preds, targets)
 
+    def __str__(self):
+        return {metric.name: metric.score for metric in self}.__str__()
+
+    def __contains__(self, item: str) -> bool:
+        return item in self.__dict__
+
+    def dict(self):
+        return {metric.name: metric.score for metric in self}

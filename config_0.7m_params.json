@@ -3,7 +3,7 @@
   "vocab_size": 11514,
   "seq_len": 128,
   "batch_size": 16,
-  "num_epochs": 75,
+  "num_epochs": 100,
   "warmup_steps": 2000,
   "samples": null,
   "val_window": 2,

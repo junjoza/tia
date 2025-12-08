@@ -251,7 +251,6 @@ class CheckpointManager:
             Path to latest checkpoint or None if no checkpoints exist
         """
         if not self.__checkpoints:
-            raise ValueError(f'{self.__checkpoints}')
             return None
         return max(self.__checkpoints.items(), key=lambda x: x[1].epoch)[0]
 
@@ -444,7 +443,7 @@ class CheckpointManager:
         # Prune checkpoints if we exceed max_checkpoints
         if self.max_checkpoints is not None:
             # Count checkpoints with the same metric as primary_metric
-            if len(self.__checkpoints) > self.max_checkpoints:
+            while len(self.__checkpoints) > self.max_checkpoints:
                 # Find and remove the worst checkpoint
                 worst_path = self.__get_worst_for_metric(primary_key, higher_is_better)
                 if worst_path:

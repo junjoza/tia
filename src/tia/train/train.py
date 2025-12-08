@@ -299,7 +299,7 @@ class Trainer:
 
         # Metrics
         with torch.no_grad():
-            metrics, examples = self.generate_metrics(self.config.num_examples)
+            metrics, examples = self.generate_metrics(epoch, self.config.num_examples)
 
         # Compute Final Metrics
         score_metrics.update(
@@ -334,12 +334,12 @@ class Trainer:
         return score_metrics
 
     def generate_metrics(
-        self, num_examples: int = 3
+        self, epoch, num_examples: int = 3
     ) -> (dict[str, TorchMetric], tuple[list, list, list, list]):
         bos_token = self.config.tokenizer.special_tokens.bos_token
         eos_token = self.config.tokenizer.special_tokens.eos_token
         pad_token = self.config.tokenizer.special_tokens.pad_token
-        coverage = min(1.0, max(self.config.val_coverage, 0.0)) if self.config.val_coverage is not None else None
+        coverage = min(1.0, max(self.config.val_coverage, 0.0)) if self.config.val_coverage is not None else 1.0
 
         # Init Metrics
         metrics = {
@@ -358,16 +358,16 @@ class Trainer:
         example_predictions = []
         example_ids = []
 
-        total = len(self.val_dl)
+        max_batch_size = int(len(self.val_dl) * coverage)
 
         # Main validation loop
         iterator = tqdm(
             enumerate(self.val_dl),
-            desc="Metrics [Val]",
-            total=int(total * coverage / 100),
+            desc=f"Epoch {epoch:03d}/{self.config.num_epochs} [Metrics]",
+            total=max_batch_size,
         )
 
-        for i, batch in iterator:
+        for index, batch in iterator:
             encoder_input = batch["encoder_input"].to(self.device)  # (b, seq_len)
             encoder_mask = batch["encoder_mask"].to(self.device)  # (b, 1, 1, seq_len)
             references = [[r] for r in batch["tgt_text"]]
@@ -408,7 +408,7 @@ class Trainer:
                     example_references.append(references[i][0])
                     example_predictions.append(predictions[i])
                     example_ids.append(ids[i])
-            if coverage is not None and  float(i / total) >= coverage:
+            if index + 1 >= max_batch_size:
                 break
         return metrics, (
             example_sources,

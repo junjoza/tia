@@ -27,6 +27,8 @@ tia = "tia:main"
 build_tokenizer = 'tia:build_tokenizer_ds'
 train_tokenizers = 'tia:train_tokenizers'
 train = 'tia:train'
+validate = 'tia:validate'
+eval = 'tia:eval'
 
 [build-system]
 requires = ["uv_build>=0.9.4,<0.10.0"]

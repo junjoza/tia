@@ -8,6 +8,8 @@ from tia.logger import get_logger
 from tia.pipes import PipelineController
 from tia.tokenizer import build_mt_tokenizer, train_mt_tokeniers, SUPPORTED_LANG
 from tia.train.train import Trainer
+from tia.train.validate import validate_checkpoints
+from tia.train.eval import evaluate_pred
 
 os.environ["TOKENIZERS_PARALLELISM"] = "true"
 
@@ -114,3 +116,25 @@ def train() -> None:
 
     trainer = Trainer(Path(args.config))
     trainer.run()
+
+def validate() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument('config', type=str, help="Config file")
+    parser.add_argument('models_dir', type=str, help="Dir where models are stored.")
+    parser.add_argument('logdir', type=str, help="TensorBoard LogDir.")
+    args = parser.parse_args()
+
+    config_path = Path(args.config)
+    models_dir = Path(args.models_dir)
+    logdir = Path(args.logdir)
+    validate_checkpoints(config_path, models_dir, logdir)
+
+def eval() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument('models_dir', type=str, help="Dir where models are stored.")
+    parser.add_argument('logdir', type=str, help="TensorBoard LogDir.")
+    args = parser.parse_args()
+
+    models_dir = Path(args.models_dir)
+    logdir = Path(args.logdir)
+    evaluate_pred(models_dir, logdir)

@@ -27,6 +27,7 @@ Example:
     >>> train(config_path)
 """
 
+import platform
 from datetime import datetime
 from pathlib import Path
 from string import Template
@@ -35,6 +36,7 @@ from typing import Optional
 import torch
 import torch.nn as nn
 import torchmetrics
+from comet.models.base import CometModel
 from torch.utils.data.dataloader import DataLoader
 from torch.utils.tensorboard import SummaryWriter
 from torchmetrics.metric import Metric as TorchMetric
@@ -52,6 +54,7 @@ from .utils import (
     get_datasets,
     get_device,
     get_tokenizer,
+    load_comet_model,
     model_preload,
 )
 
@@ -176,6 +179,10 @@ class Trainer:
                 self.config.tokenizer.special_tokens.pad_token
             ),
         ).to(self.device)
+
+        self.comet_model: Optional[CometModel] = None
+        if platform.system() != "Darwin":
+            self.comet_model = load_comet_model()
 
     def run(self) -> None:
         for epoch in range(self.initial_epoch, self.config.num_epochs):
@@ -322,7 +329,7 @@ class Trainer:
             print(f"{'SOURCE: ':>12}{src}")
             print(f"{'TARGET: ':>12}{ref}")
             print(f"{'PREDICTED: ':>12}{pred}")
-            print(f"{'='*console_width}")
+            print(f"{'=' * console_width}")
 
             # TensorBoard logging (per epoch)
             self.writer.add_text(f"examples/epoch_{epoch}/source_{i}", src, epoch)
@@ -339,7 +346,11 @@ class Trainer:
         bos_token = self.config.tokenizer.special_tokens.bos_token
         eos_token = self.config.tokenizer.special_tokens.eos_token
         pad_token = self.config.tokenizer.special_tokens.pad_token
-        coverage = min(1.0, max(self.config.val_coverage, 0.0)) if self.config.val_coverage is not None else 1.0
+        coverage = (
+            min(1.0, max(self.config.val_coverage, 0.0))
+            if self.config.val_coverage is not None
+            else 1.0
+        )
 
         # Init Metrics
         metrics = {
@@ -398,7 +409,6 @@ class Trainer:
                     metric.update(predictions, references)
                 else:
                     metric.update(predictions, batch["tgt_text"])
-
 
             # Collect examples for logging (only first N)
             if len(example_predictions) < num_examples:

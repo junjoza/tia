@@ -32,16 +32,18 @@ class Metrics:
     def __init__(
         self,
         avg_loss: float = 0.0,
-        cer: float = 0.0,
-        wer: float = 0.0,
+        cer: float = 99.0,
+        wer: float = 99.0,
         bleu: float = 0.0,
         sacrebleu: float = 0.0,
+        comet: float = 0.0
     ):
         self.avg_loss = Metric("avg_loss", avg_loss, False)
         self.cer = Metric("cer", cer, False)
         self.wer = Metric("wer", wer, False)
         self.bleu = Metric("bleu", bleu, True)
         self.sacrebleu = Metric("sacrebleu", sacrebleu, True)
+        self.comet = Metric("comet", comet, True)
 
     def __getitem__(self, name: str) -> Metric:
         return getattr(self, name, None)

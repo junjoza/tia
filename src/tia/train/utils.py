@@ -25,6 +25,8 @@ from typing import Optional
 
 import pandas as pd
 import torch
+from comet import download_model, load_from_checkpoint
+from comet.models.base import CometModel
 from torch.utils.data import DataLoader
 from tqdm import tqdm
 from transformers import PreTrainedTokenizerFast
@@ -335,3 +337,11 @@ def build_scheduler(
         return max(min_lr / optimizer.defaults["lr"], cosine_decay)
 
     return torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
+
+
+def load_comet_model(model_name: str = "Unbabel/wmt22-comet-da") -> CometModel:
+    """
+    Download and load the COMET-QE model.
+    """
+    model_path = download_model(model_name)
+    return load_from_checkpoint(model_path)

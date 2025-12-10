@@ -113,7 +113,7 @@ class MetricsConfig(BaseModel):
 
     path: str
     template: str
-    monitor: Literal['bleu', 'avg_loss', 'cer', 'wer', 'sacrebleu']
+    monitor: Literal['bleu', 'avg_loss', 'cer', 'wer', 'sacrebleu', 'comet']
 
 class OptimizerConfig(BaseModel):
     lr: float

@@ -8,6 +8,7 @@ authors = [
 ]
 requires-python = ">=3.12"
 dependencies = [
+    "ai-edge-model-explorer>=0.1.31",
     "colorama>=0.4.6",
     "evaluate>=0.4.6",
     "langid>=1.1.6",
@@ -29,6 +30,7 @@ train_tokenizers = 'tia:train_tokenizers'
 train = 'tia:train'
 validate = 'tia:validate'
 eval = 'tia:eval'
+ete = 'tia.ete:ete'
 
 [build-system]
 requires = ["uv_build>=0.9.4,<0.10.0"]

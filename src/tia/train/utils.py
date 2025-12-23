@@ -63,22 +63,22 @@ def get_device() -> torch.device:
         if torch.backends.mps.is_available()
         else "cpu"
     )
-    print(f"Using device: {device}")
-    if device == "cuda":
-        print(f"Device name: {torch.cuda.get_device_name(device.index)}")
-        print(
-            f"Device memory: {torch.cuda.get_device_properties(device.index).total_memory / 1024**3} GB"
-        )
-    elif device == "mps":
-        print("Device name: <mps>")
-    else:
-        print("NOTE: If you have a GPU, consider using it for training.")
-        print(
-            "      On a Windows machine with NVidia GPU, check this video: https://www.youtube.com/watch?v=GMSjDTU8Zlc"
-        )
-        print(
-            "      On a Mac machine, run: pip3 install --pre torch torchvision torchaudio torchtext --index-url https://download.pytorch.org/whl/nightly/cpu"
-        )
+    # print(f"Using device: {device}")
+    # if device == "cuda":
+    #     print(f"Device name: {torch.cuda.get_device_name(device.index)}")
+    #     print(
+    #         f"Device memory: {torch.cuda.get_device_properties(device.index).total_memory / 1024**3} GB"
+    #     )
+    # elif device == "mps":
+    #     print("Device name: <mps>")
+    # else:
+    #     print("NOTE: If you have a GPU, consider using it for training.")
+    #     print(
+    #         "      On a Windows machine with NVidia GPU, check this video: https://www.youtube.com/watch?v=GMSjDTU8Zlc"
+    #     )
+    #     print(
+    #         "      On a Mac machine, run: pip3 install --pre torch torchvision torchaudio torchtext --index-url https://download.pytorch.org/whl/nightly/cpu"
+    #     )
     return torch.device(device)
 
 
@@ -262,16 +262,16 @@ def get_tokenizer(config: Config) -> PreTrainedTokenizerFast:
     )
 
     filename = path / template
-    print(f"Tokenizer filename: '{filename}'")
-    print(f"kwargs: {t_config.special_tokens.dict()}")
+    # print(f"Tokenizer filename: '{filename}'")
+    # print(f"kwargs: {t_config.special_tokens.dict()}")
     tokenizer = PreTrainedTokenizerFast(
         tokenizer_file=str(filename), **t_config.special_tokens.dict()
     )
-    print("Special tokens:")
-    for name, token in t_config.special_tokens.dict().items():
-        print(
-            f"name:{name} -> token:{token} -> id:{tokenizer.convert_tokens_to_ids(token)}"
-        )
+    # print("Special tokens:")
+    # for name, token in t_config.special_tokens.dict().items():
+    #     print(
+    #         f"name:{name} -> token:{token} -> id:{tokenizer.convert_tokens_to_ids(token)}"
+    #     )
     return tokenizer
 
 

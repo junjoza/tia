@@ -1,6 +1,10 @@
 import argparse
+import csv
 import re
+import time
 import unicodedata
+from dataclasses import asdict, dataclass, fields
+from datetime import datetime
 from pathlib import Path
 from time import sleep
 
@@ -15,6 +19,40 @@ from tia.transformers.youtube import Transformer, build_transformer
 DESC = """\
 En → Es or Es → En translation
 """
+
+
+@dataclass
+class InferenceMetrics:
+    time: datetime = ""
+    src: str = ""
+    target: str = ""
+    device: str = "cpu"
+    load_time: float = 0.0
+    ttft: float = 0.0
+    total_decode_time: float = 0.0
+    tokens_generated: int = 0
+
+    @property
+    def tps(self) -> float:
+        if self.total_decode_time == 0:
+            return 0.0
+        return self.tokens_generated / self.total_decode_time
+
+    def save(self, csvfile: str) -> None:
+        path = Path(csvfile)
+        file_exists = path.exists()
+
+        if not file_exists:
+            path.parent.mkdir(parents=True, exist_ok=True)
+
+        with open(csvfile, mode="a+", newline="", encoding="utf-8") as f:
+            header = [field.name for field in fields(InferenceMetrics)]
+
+            writer = csv.DictWriter(f, fieldnames=header)
+            if not file_exists:
+                writer.writeheader()
+            writer.writerow(asdict(self))
+
 
 # ────────────────────────────────────────────────────────────
 # UTF-8 SAFE PRINTING
@@ -45,6 +83,7 @@ def fix_unicode(text: str) -> str:
         cleaned.append(ch)
 
     return "".join(cleaned)
+
 
 def safe_decode(tokenizer, tok_id):
     """
@@ -143,8 +182,7 @@ def greedy_decode(
 def ends_with_needs_period(text: str) -> bool:
     if not text:
         return False
-    last = text.strip()[-1]
-    return last.isalnum()
+    return text.strip()[-1].isalnum()
 
 
 # ────────────────────────────────────────────────────────────
@@ -152,7 +190,9 @@ def ends_with_needs_period(text: str) -> bool:
 # ────────────────────────────────────────────────────────────
 def ete() -> None:
     parser = argparse.ArgumentParser(description=DESC)
-    parser.add_argument("lang", type=str, help="Text source language", choices=["en", "es"])
+    parser.add_argument(
+        "lang", type=str, help="Text source language", choices=["en", "es"]
+    )
     parser.add_argument("text", type=str, help="Text to translate to <lang>.")
     args = parser.parse_args()
 
@@ -170,6 +210,8 @@ def ete() -> None:
         "tia_translation-20251202143652-0087-sacrebleu_0.4161.pt"
     )
 
+    t_load_start = time.perf_counter()
+
     state = torch.load(ckpt, map_location=device)
     hyperparams = HyperParams(**state["hyperparams"])
 
@@ -181,6 +223,8 @@ def ete() -> None:
     )
     model.load_state_dict(state["model_state_dict"])
     model.eval().to(device)
+
+    load_time = time.perf_counter() - t_load_start
 
     BOS = tokenizer.convert_tokens_to_ids(special.bos_token)
     EOS = tokenizer.convert_tokens_to_ids(special.eos_token)
@@ -238,7 +282,14 @@ def ete() -> None:
             .unsqueeze(0)
         )
 
+        metrics = InferenceMetrics(
+            time=datetime.now(), src=args.text, load_time=load_time, device=str(device)
+        )
+        torch.mps.synchronize()
+        t_decode_start = time.perf_counter()
+        t_first_token = None
         tokens = []
+
         for tok_id in greedy_decode(
             model,
             input_ids,
@@ -252,8 +303,15 @@ def ete() -> None:
             tokenizer=tokenizer,
             special_tokens=special,
         ):
+            now = time.perf_counter()
+
             if tok_id is None:
                 continue
+
+            # TTFT
+            if t_first_token is None:
+                metrics.ttft = now - t_decode_start
+                t_first_token = now
 
             text_piece = tokenizer.decode([tok_id], skip_special_tokens=True)
             # if text_piece.strip():
@@ -265,11 +323,15 @@ def ete() -> None:
                 safe_print_char(ch)
 
             tokens.append(tok_id)
+            metrics.tokens_generated += 1
 
         final = tokenizer.decode(tokens, skip_special_tokens=True).strip()
+        metrics.target = final
         if ends_with_needs_period(final):
             print(". ", end="")
         else:
             print(" ", end="")
+        metrics.total_decode_time = time.perf_counter() - t_decode_start
 
     print(Style.RESET_ALL)
+    metrics.save("inference-metrics.csv")

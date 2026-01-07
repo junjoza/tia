@@ -1,22 +1,20 @@
+import argparse
+import os
 import warnings
+from logging import Logger
+from pathlib import Path
 
 warnings.filterwarnings(
     "ignore",
     message="pkg_resources is deprecated as an API",
 )
 
-from tia.train.train import Trainer
-import argparse
-import os
-from logging import Logger
-from pathlib import Path
-
 from tia.logger import get_logger
-from tia.pipes import PipelineController
-from tia.tokenizer import build_mt_tokenizer, train_mt_tokeniers, SUPPORTED_LANG
+from tia.dataset import DatasetBuilder
+from tia.tokenizer import SUPPORTED_LANG, build_mt_tokenizer, train_mt_tokeniers
+from tia.train.eval import evaluate_pred
 from tia.train.train import Trainer
 from tia.train.validate import validate_checkpoints
-from tia.train.eval import evaluate_pred
 
 os.environ["TOKENIZERS_PARALLELISM"] = "true"
 
@@ -91,44 +89,50 @@ def main() -> None:
     logger = setup_logger(log_dir, log_level, save_progress)
     logger.info("Logging setup successfully")
 
-    controller = PipelineController(
-            src_csv=src_csv,
-            tgt_csv=tgt_csv,
-            src_lang=args.src,
-            tgt_lang=args.tgt,
-            log_dir=log_dir
-            )
+    controller = DatasetBuilder(
+        src_csv=src_csv,
+        tgt_csv=tgt_csv,
+        src_lang=args.src,
+        tgt_lang=args.tgt,
+        log_dir=log_dir,
+    )
     controller.run(args.pipes)
+
 
 def build_tokenizer_ds() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument('en_dataset', help="HF dataset path for English")
-    parser.add_argument('es_dataset', help="HF dataset path for Spanish")
+    parser.add_argument("en_dataset", help="HF dataset path for English")
+    parser.add_argument("es_dataset", help="HF dataset path for Spanish")
     args = parser.parse_args()
 
     build_mt_tokenizer(args.en_dataset, args.es_dataset)
 
+
 def train_tokenizers() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument('language', type=str, help="Tokenizer to train", choices=SUPPORTED_LANG)
-    parser.add_argument('vocab_size', type=int, help="Vocab_size")
+    parser.add_argument(
+        "language", type=str, help="Tokenizer to train", choices=SUPPORTED_LANG
+    )
+    parser.add_argument("vocab_size", type=int, help="Vocab_size")
     args = parser.parse_args()
 
     train_mt_tokeniers(args.language, args.vocab_size)
 
+
 def train() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument('config', type=str, help="Configuration parameters")
+    parser.add_argument("config", type=str, help="Configuration parameters")
     args = parser.parse_args()
 
     trainer = Trainer(Path(args.config))
     trainer.run()
 
+
 def validate() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument('config', type=str, help="Config file")
-    parser.add_argument('models_dir', type=str, help="Dir where models are stored.")
-    parser.add_argument('logdir', type=str, help="TensorBoard LogDir.")
+    parser.add_argument("config", type=str, help="Config file")
+    parser.add_argument("models_dir", type=str, help="Dir where models are stored.")
+    parser.add_argument("logdir", type=str, help="TensorBoard LogDir.")
     args = parser.parse_args()
 
     config_path = Path(args.config)
@@ -136,10 +140,11 @@ def validate() -> None:
     logdir = Path(args.logdir)
     validate_checkpoints(config_path, models_dir, logdir)
 
+
 def eval() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument('models_dir', type=str, help="Dir where models are stored.")
-    parser.add_argument('logdir', type=str, help="TensorBoard LogDir.")
+    parser.add_argument("models_dir", type=str, help="Dir where models are stored.")
+    parser.add_argument("logdir", type=str, help="TensorBoard LogDir.")
     args = parser.parse_args()
 
     models_dir = Path(args.models_dir)

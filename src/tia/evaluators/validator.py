@@ -9,17 +9,14 @@ class LanguageValidator:
     matches the expected language with sufficient confidence.
     """
 
-    def __init__(self, threashold: float = 0.85):
+    def __init__(self):
         """
         Initialize the language validator.
 
-        Args:
-            threashold: Minimum probability threshold for language validation (0.0-1.0)
         """
         self.model = LanguageIdentifier.from_modelstring(model, norm_probs=True)
-        self.threashold = threashold
 
-    def validate(self, *, text: str, expected: str) -> tuple[bool, float]:
+    def validate(self, *, text: str) -> tuple[bool, float]:
         """
         Validate if text matches the expected language.
 
@@ -28,7 +25,9 @@ class LanguageValidator:
             lang_expect: Expected language code (e.g., 'en', 'es')
 
         Returns:
-            True if detected language matches expected language with sufficient confidence
+            tuple[prob, pred]: 
+                prob: how sure the model is about the prediction.
+                pred: language predicted.
         """
         pred, prob = self.model.classify(text)
         prob = round(prob * 100, 4)

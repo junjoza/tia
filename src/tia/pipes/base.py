@@ -7,9 +7,11 @@ from typing import Callable, List, Optional, Tuple, TypeAlias
 
 import pandas as pd
 
-from tia.utils import normalize_doc
+from tia.dataset.utils import normalize_doc
 
 from .decorators import StepMetaData, get_step_metadata, is_step_function
+from .args import PipeArgs
+from tia.train.utils import get_console_width
 
 FuncPipe: TypeAlias = Callable[..., Optional[Tuple[pd.DataFrame]]]
 Step: TypeAlias = Tuple[FuncPipe, StepMetaData]
@@ -50,7 +52,7 @@ class Pipeline:
         pipeline.run()
     """
 
-    def __init__(self, name, *, logger: Optional[Logger], force=False):
+    def __init__(self, name, ctx: PipeArgs, prefix: str, *, logger: Optional[Logger], force=False):
         """
         Initialize the pipeline
 
@@ -59,6 +61,13 @@ class Pipeline:
         """
         self.name = name
         self.logger = logger
+
+        # Pipe files
+        self.ctx = ctx
+        self.prefix = (
+            f"{self.ctx.out_dir}/{prefix}-{self.ctx.src_lang}_{self.ctx.tgt_lang}"
+        )
+
         self.steps = self._collect_steps()
         self._validate_steps_indices()
 
@@ -303,7 +312,7 @@ class Pipeline:
         Print pipeline structure.
         """
         self.logger.info(f"Visualizing Pipeline: '{self.__class__.__name__}'")
-        self.logger.info("=" * 50)
+        self.logger.info("=" * get_console_width())
 
         for step_func, step_info in self.steps:
             input_source = (
@@ -327,7 +336,7 @@ class Pipeline:
             if step_info.kwargs:
                 self.logger.info(f"  📋 Kwargs: {step_info.kwargs}")
 
-        self.logger.info("=" * 50)
+        self.logger.info("=" * get_console_width())
         time.sleep(1)
 
     def get_steps(self, *args: Tuple[int | str]) -> List[StepMetaData]:

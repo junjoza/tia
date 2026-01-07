@@ -3,6 +3,7 @@ from typing import Literal
 
 from datasets import load_dataset
 from tokenizers import Tokenizer, decoders, models, pre_tokenizers, trainers
+from tia.train.utils import get_console_width
 
 from .params import TokenizerParams, en_params, es_params, merge_params
 from .utils import (
@@ -61,6 +62,7 @@ def build_mt_tokenizer(en_dataset: str, es_dataset: str):
 def train_mt_tokeniers(
     language: Literal["all", "en", "es", "merge"], vocab_size
 ) -> None:
+    width = get_console_width()
     en_params.vocab_size = vocab_size
     es_params.vocab_size = vocab_size
     merge_params.vocab_size = vocab_size
@@ -77,7 +79,7 @@ def train_mt_tokeniers(
             raise KeyError(f"Unsopported Lnaugage {language}")
 
     for target in targets:
-        print("=" * 80)
+        print("=" * width)
         print(f"Taining {target.lang.upper()} tokenizer")
         ds = load_dataset(target.dataset, split='train')
         tokenizer = Tokenizer(models.BPE(byte_fallback=True))
@@ -95,7 +97,7 @@ def train_mt_tokeniers(
 
         print("Special Tokens:")
         for token in target.special_tokens:
-            print(f"Token `{token}` -> {tokenizer.token_to_id(token)}")
+            print(f" - `{token}` -> {tokenizer.token_to_id(token)}")
 
         tokenizer.decoder = decoders.ByteLevel()
         encode = tokenizer.encode(target.test_sentence)

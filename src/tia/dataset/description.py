@@ -1,14 +1,12 @@
 import logging
-from pathlib import Path
-from typing import Optional, Tuple
+from typing import Tuple
 
 import pandas as pd
 import spacy
 
 from tia.cleaner import description_cleaner
-from tia.evaluators import CometQE, LanguageValidator
-from tia.pipes.core import Pipeline, step
-from tia.utils import get_lang_from_file
+from tia.evaluators import CometQE
+from tia.pipes import PipeArgs, Pipeline, step
 
 
 class Description(Pipeline):
@@ -23,13 +21,9 @@ class Description(Pipeline):
         self,
         name,
         *,
-        out_dir: Path,
-        src_file: Path,
-        tgt_file: Path,
+        ctx: PipeArgs,
         column: str,
         index: str = "talk_id",
-        src_lang: Optional[str] = None,
-        tgt_lang: Optional[str] = None,
         prefix: str = "desc_pipe",
     ) -> None:
         """
@@ -50,15 +44,7 @@ class Description(Pipeline):
         self.logger = logging.getLogger()
 
         # Init Pipeline
-        super().__init__(name, logger=self.logger)
-
-        # Pipefiles
-        self.src_lang = get_lang_from_file(src_lang, src_file)
-        self.tgt_lang = get_lang_from_file(src_lang, tgt_file)
-        self.src_file = src_file
-        self.tgt_file = tgt_file
-        self.prefix = f"{out_dir}/{prefix}-{self.src_lang}_{self.tgt_lang}"
-        self.validator = LanguageValidator()
+        super().__init__(name, ctx=ctx, prefix=prefix, logger=self.logger)
 
         # DataFrame specifics
         self.column = column
@@ -74,8 +60,8 @@ class Description(Pipeline):
         self.set_files(
             "merge_src_tgt_files",
             input_files=(
-                str(self.src_file),
-                str(self.tgt_file),
+                str(self.ctx.src_file),
+                str(self.ctx.tgt_file),
             ),
             output_files=(f"{self.prefix}-1.0-merge_data.csv",),
         )
@@ -126,12 +112,12 @@ class Description(Pipeline):
         """
         # Preprocess src language
         src_df = src_df[[self.column, self.index]]
-        src_df = src_df.rename(columns={self.column: self.src_lang.name})
+        src_df = src_df.rename(columns={self.column: self.ctx.src_lang.name})
         src_df = src_df.set_index(self.index)
 
         # Preprocess tgt language
         tgt_df = tgt_df[[self.column, self.index]]
-        tgt_df = tgt_df.rename(columns={self.column: self.tgt_lang.name})
+        tgt_df = tgt_df.rename(columns={self.column: self.ctx.tgt_lang.name})
         tgt_df = tgt_df.set_index(self.index)
 
         return (
@@ -151,8 +137,8 @@ class Description(Pipeline):
         """
         cleaned_rows = []
         removed_rows = []
-        src = self.src_lang.name
-        tgt = self.tgt_lang.name
+        src = self.ctx.src_lang.name
+        tgt = self.ctx.tgt_lang.name
 
         for index, row in df.iterrows():
             src_text, tgt_text, src_removed, tgt_removed = description_cleaner(
@@ -195,17 +181,17 @@ class Description(Pipeline):
             Tuple containing DataFrame with sentence lists and counts
         """
         df = df.set_index(self.index)
-        src_sents = "sents_" + self.src_lang.name
-        tgt_sents = "sents_" + self.tgt_lang.name
+        src_sents = "sents_" + self.ctx.src_lang.name
+        tgt_sents = "sents_" + self.ctx.tgt_lang.name
         n_srcs = "n_" + src_sents
         n_tgts = "n_" + tgt_sents
-        spacy_tgt = spacy.load(self.tgt_lang.spacy)
-        spacy_src = spacy.load(self.src_lang.spacy)
+        spacy_tgt = spacy.load(self.ctx.tgt_lang.spacy)
+        spacy_src = spacy.load(self.ctx.src_lang.spacy)
 
-        df[src_sents] = df[self.src_lang.name].apply(
+        df[src_sents] = df[self.ctx.src_lang.name].apply(
             lambda text: [s.text for s in spacy_src(text).sents]
         )
-        df[tgt_sents] = df[self.tgt_lang.name].apply(
+        df[tgt_sents] = df[self.ctx.tgt_lang.name].apply(
             lambda text: [s.text for s in spacy_tgt(text).sents]
         )
 
@@ -228,8 +214,8 @@ class Description(Pipeline):
         Returns:
             Tuple of (aligned sentence pairs DataFrame, non-aligned descriptions DataFrame)
         """
-        src_sents = "sents_" + self.src_lang.name
-        tgt_sents = "sents_" + self.tgt_lang.name
+        src_sents = "sents_" + self.ctx.src_lang.name
+        tgt_sents = "sents_" + self.ctx.tgt_lang.name
         n_srcs = "n_" + src_sents
         n_tgts = "n_" + tgt_sents
 
@@ -261,8 +247,8 @@ class Description(Pipeline):
                     rows.append(
                         {
                             self.index: f"{talk_id}_{i}",
-                            self.src_lang.name: src,
-                            self.tgt_lang.name: tgt,
+                            self.ctx.src_lang.name: src,
+                            self.ctx.tgt_lang.name: tgt,
                         }
                     )
             return pd.DataFrame(rows).set_index(self.index)
@@ -284,8 +270,8 @@ class Description(Pipeline):
         """
         evaluator = CometQE(
             csv_file=file,
-            src=self.src_lang.name,
-            mt=self.tgt_lang.name,
+            src=self.ctx.src_lang.name,
+            mt=self.ctx.tgt_lang.name,
         )
 
         df = evaluator()

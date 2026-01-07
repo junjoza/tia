@@ -1,8 +1,7 @@
 import json
 import logging
 import re
-from pathlib import Path
-from typing import Optional, Tuple
+from typing import Tuple
 
 import pandas as pd
 from pandas import DataFrame
@@ -10,13 +9,12 @@ from tqdm import tqdm
 from transformers import pipeline
 
 from tia.evaluators import CometQE, LanguageValidator
-from tia.pipes.core import Pipeline, step
-from tia.utils import (
+from tia.pipes import Pipeline, step, PipeArgs
+from tia.dataset.utils import (
     analyze_class,
     decide_translation_action,
     detect_speaker_in_title,
     determine_translation_direction,
-    get_lang_from_file,
     infer_translation_from,
     pair_frequency_analysis,
     translate,
@@ -51,13 +49,9 @@ class Title(Pipeline):
         self,
         name,
         *,
-        out_dir: Path,
-        src_file: Path,
-        tgt_file: Path,
+        ctx: PipeArgs,
         column: str,
         index: str = "talk_id",
-        src_lang: Optional[str] = None,
-        tgt_lang: Optional[str] = None,
         prefix: str = "title_pipe",
     ) -> None:
         """
@@ -78,15 +72,9 @@ class Title(Pipeline):
         self.logger = logging.getLogger(__name__)
 
         # Init Pipeline
-        super().__init__(name, logger=self.logger)
+        super().__init__(name, ctx=ctx, prefix=prefix, logger=self.logger)
 
-        # Pipe files
-        self.src_lang = get_lang_from_file(src_lang, src_file)
-        self.tgt_lang = get_lang_from_file(src_lang, tgt_file)
-        self.src_file = src_file
-        self.tgt_file = tgt_file
-        self.prefix = f"{out_dir}/{prefix}-{self.src_lang}_{self.tgt_lang}"
-        self.lang_val = LanguageValidator(threashold=0.65)
+        self.lang_val = LanguageValidator()
 
         # DataFrame specifics
         self.column = column
@@ -100,7 +88,7 @@ class Title(Pipeline):
         """
         self.set_files(
             "merge_src_tgt_files",
-            input_files=(str(self.src_file), str(self.tgt_file)),
+            input_files=(str(self.ctx.src_file), str(self.ctx.tgt_file)),
             output_files=(f"{self.prefix}-1.0-merge_data.csv",),
         )
 
@@ -159,13 +147,13 @@ class Title(Pipeline):
                 f"{self.prefix}-7.0-metadata.csv",
             ),
             output_files=(
-                f"{self.prefix}-{self.src_lang.name}_to_{self.tgt_lang.name}.csv",
+                f"{self.prefix}-{self.ctx.src_lang.name}_to_{self.ctx.tgt_lang.name}.csv",
             ),
         )
 
         self.update_step_args(
             "title_eval",
-            f"{self.prefix}-{self.src_lang.name}_to_{self.tgt_lang.name}.csv",
+            f"{self.prefix}-{self.ctx.src_lang.name}_to_{self.ctx.tgt_lang.name}.csv",
         )
         self.set_files(
             "title_eval",
@@ -187,8 +175,8 @@ class Title(Pipeline):
             Tuple containing the merged DataFrame
         """
         # Preprocess src language
-        src = self.src_lang.name
-        tgt = self.tgt_lang.name
+        src = self.ctx.src_lang.name
+        tgt = self.ctx.tgt_lang.name
         src_df = src_df[[self.column, self.index, "speaker_1"]]
         src_df = src_df.rename(columns={self.column: src, "speaker_1": "speaker"})
         src_df[src] = src_df[src].str.replace(r"\n", " ", regex=True)
@@ -229,8 +217,8 @@ class Title(Pipeline):
         """
         df = df.set_index(self.index)
 
-        src = self.src_lang.name
-        tgt = self.tgt_lang.name
+        src = self.ctx.src_lang.name
+        tgt = self.ctx.tgt_lang.name
 
         prob_src = "prob_" + src
         pred_src = "pred_" + src
@@ -240,7 +228,7 @@ class Title(Pipeline):
         df[[prob_src, pred_src]] = (
             df[src]
             .progress_apply(
-                lambda text: self.lang_val.validate(text=text, expected=src)
+                lambda text: self.lang_val.validate(text=text)
             )
             .apply(pd.Series)
         )
@@ -248,7 +236,7 @@ class Title(Pipeline):
         df[[prob_tgt, pred_tgt]] = (
             df[tgt]
             .progress_apply(
-                lambda text: self.lang_val.validate(text=text, expected=tgt)
+                lambda text: self.lang_val.validate(text=text)
             )
             .apply(pd.Series)
         )
@@ -289,7 +277,7 @@ class Title(Pipeline):
         md = md.set_index(self.index)
         df = df.set_index(self.index)
 
-        md["duplicate_title"] = df[self.src_lang.name] == df[self.tgt_lang.name]
+        md["duplicate_title"] = df[self.ctx.src_lang.name] == df[self.ctx.tgt_lang.name]
         analyze_class(md, "duplicate_title", log=self.logger.info)
         return (md,)
 
@@ -317,7 +305,7 @@ class Title(Pipeline):
         self.logger.info("Detecting speaker names in titles...")
         md["speaker_in_title"] = df.progress_apply(
             lambda row: detect_speaker_in_title(
-                row, self.src_lang.name, self.tgt_lang.name
+                row, self.ctx.src_lang.name, self.ctx.tgt_lang.name
             ),
             axis=1,
         )
@@ -354,7 +342,7 @@ class Title(Pipeline):
         df = df.set_index(self.index)
         md_df = md_df.set_index(self.index)
 
-        md_df["has_quotation"] = df[self.tgt_lang.name].apply(
+        md_df["has_quotation"] = df[self.ctx.tgt_lang.name].apply(
             lambda txt: bool(re.search(r'["""]', txt))
         )
         return (md_df,)
@@ -383,12 +371,12 @@ class Title(Pipeline):
             indicating recommended action for each title pair
         """
         md_df = md_df.set_index(self.index)
-        src = self.src_lang.name
-        tgt = self.tgt_lang.name
+        src = self.ctx.src_lang.name
+        tgt = self.ctx.tgt_lang.name
 
         md_df["action"] = md_df.progress_apply(
             lambda row: decide_translation_action(row, src, tgt), axis=1
-            )
+        )
         analyze_class(md_df, "action", self.logger.info)
         return (md_df,)
 
@@ -416,8 +404,8 @@ class Title(Pipeline):
             specifying final translation direction or 'drop' for low-quality pairs
         """
         md_df = md_df.set_index(self.index)
-        src = self.src_lang.name
-        tgt = self.tgt_lang.name
+        src = self.ctx.src_lang.name
+        tgt = self.ctx.tgt_lang.name
 
         md_df["direction"] = md_df.apply(
             lambda row: determine_translation_direction(row, src, tgt), axis=1
@@ -451,8 +439,8 @@ class Title(Pipeline):
         """
         md_df = md_df.set_index(self.index)
         df = df.set_index(self.index)
-        src = self.src_lang.name
-        tgt = self.tgt_lang.name
+        src = self.ctx.src_lang.name
+        tgt = self.ctx.tgt_lang.name
 
         self.logger.debug(f"Instantiating {src} -> {tgt} Translator...")
         src2tgt = pipeline(
@@ -556,8 +544,8 @@ class Title(Pipeline):
         """
         evaluator = CometQE(
             csv_file=file,
-            src=self.src_lang.name,
-            mt=self.tgt_lang.name,
+            src=self.ctx.src_lang.name,
+            mt=self.ctx.tgt_lang.name,
         )
 
         df = evaluator()

@@ -30,13 +30,14 @@ class InferenceMetrics:
     load_time: float = 0.0
     ttft: float = 0.0
     total_decode_time: float = 0.0
-    tokens_generated: int = 0
+    output_tokens: int = 0
+    input_tokens: int = 0
 
     @property
     def tps(self) -> float:
         if self.total_decode_time == 0:
             return 0.0
-        return self.tokens_generated / self.total_decode_time
+        return self.output_tokens / self.total_decode_time
 
     def save(self, csvfile: str) -> None:
         path = Path(csvfile)
@@ -52,6 +53,21 @@ class InferenceMetrics:
             if not file_exists:
                 writer.writeheader()
             writer.writerow(asdict(self))
+
+    def __str__(self) -> str:
+        return (
+            f"InferenceMetrics(\n"
+            f"  time={self.time},\n"
+            f"  src='{self.src}', target='{self.target}',\n"
+            f"  device='{self.device}',\n"
+            f"  load_time={self.load_time:.4f}s,\n"
+            f"  ttft={self.ttft:.4f}s,\n"
+            f"  total_decode_time={self.total_decode_time:.4f}s,\n"
+            f"  input_tokens={self.input_tokens}, "
+            f"output_tokens={self.output_tokens},\n"
+            f"  tps={self.tps:.2f} tokens/s\n"
+            f")"
+        )
 
 
 # ────────────────────────────────────────────────────────────
@@ -194,6 +210,7 @@ def ete() -> None:
         "lang", type=str, help="Text source language", choices=["en", "es"]
     )
     parser.add_argument("text", type=str, help="Text to translate to <lang>.")
+    parser.add_argument("-s", "--stats", action="store_true", help="Print Stats")
     args = parser.parse_args()
 
     # Load config
@@ -285,6 +302,7 @@ def ete() -> None:
         metrics = InferenceMetrics(
             time=datetime.now(), src=args.text, load_time=load_time, device=str(device)
         )
+        metrics.input_tokens += len(enc.input_ids)
         torch.mps.synchronize()
         t_decode_start = time.perf_counter()
         t_first_token = None
@@ -323,7 +341,7 @@ def ete() -> None:
                 safe_print_char(ch)
 
             tokens.append(tok_id)
-            metrics.tokens_generated += 1
+            metrics.output_tokens += 1
 
         final = tokenizer.decode(tokens, skip_special_tokens=True).strip()
         metrics.target = final
@@ -335,3 +353,5 @@ def ete() -> None:
 
     print(Style.RESET_ALL)
     metrics.save("inference-metrics.csv")
+    if args.stats:
+        print(metrics)

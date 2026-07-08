@@ -1,0 +1,63 @@
+services:
+  api:
+    platform: linux/amd64
+    image: nxpsmcd/eiq-ai-toolkit-api:2.0.0
+    container_name: eiq-ai-toolkit-api
+    restart: unless-stopped
+    ports:
+      - 8000:8000
+    environment:
+      - DATABASE_URL=mongodb://root:example@mongo:27017
+      - REDIS_URL=redis://redis:6379
+      - DOWNLOAD_SIGNING_SECRET=CHANGE_ME
+    volumes:
+      - app_data:/app_data
+
+  workers:
+    platform: linux/amd64
+    image: nxpsmcd/eiq-ai-toolkit-workers:2.0.0
+    container_name: eiq-ai-toolkit-workers
+    restart: unless-stopped
+    environment:
+      - DATABASE_URL=mongodb://root:example@mongo:27017
+      - REDIS_URL=redis://redis:6379
+    volumes:
+      - app_data:/app_data
+
+  frontend:
+    platform: linux/amd64
+    image: nxpsmcd/eiq-ai-toolkit-gui:2.0.0
+    container_name: eiq-ai-toolkit-gui
+    restart: unless-stopped
+    ports:
+      - 8080:8080
+
+  mongo:
+    image: mongo
+    container_name: eiq-ai-toolkit-mongo
+    restart: unless-stopped
+    ports:
+      - 27017:27017
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: example
+    volumes:
+      - mongodata:/data/db
+      - mongoconfig:/data/configdb
+
+  redis:
+    image: redis:alpine
+    container_name: eiq-ai-toolkit-redis
+    restart: unless-stopped
+    ports:
+      - 6379:6379
+    command: redis-server --loglevel warning
+    volumes:
+      - redis_data:/data
+
+volumes:
+  app_data:
+  mongodata:
+  mongoconfig:
+  redis_data:
+  

@@ -13,6 +13,9 @@ dependencies = [
     "evaluate>=0.4.6",
     "langid>=1.1.6",
     "matplotlib>=3.10.7",
+    "onnx>=1.16.0",
+    "onnxruntime>=1.17.0",
+    "onnxscript>=0.5.0",
     "pandas>=2.3.3",
     "rapidfuzz>=3.14.1",
     "sentence-transformers>=5.1.2",
@@ -31,6 +34,7 @@ train = 'tia:train'
 validate = 'tia:validate'
 eval = 'tia:eval'
 ete = 'tia.ete:ete'
+ete_onnx = 'tia.ete_onnx:ete_onnx'
 
 [build-system]
 requires = ["uv_build>=0.9.4,<0.10.0"]
